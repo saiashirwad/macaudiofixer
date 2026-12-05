@@ -541,7 +541,7 @@ fn footer_bar(world : @core.World) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
     Some(u) =>
       @UiNative.hstack(spacing=6.0, align=Center, grow=true, flex_shrink=1.0, [
         ink_text(
-          truncate_label(u.label, 20),
+          truncate_label(u.label, 28),
           11.0,
           ink_secondary,
           flex_shrink=1.0,
@@ -551,7 +551,7 @@ fn footer_bar(world : @core.World) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
       ])
     None => {
       let msg = if !world.status_notice.is_empty() {
-        truncate_label(world.status_notice, 26)
+        truncate_label(world.status_notice, 36)
       } else {
         "Drag rows or ⌥↑↓"
       }
@@ -569,45 +569,6 @@ fn footer_bar(world : @core.World) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
       )
     }
   }
-
-  let login_pill = @UiNative.pressable(
-    on_press=ToggleLaunchAtLogin,
-    testid="footer-login",
-    tooltip="Start MacAudioFixer at login",
-    [
-      @UiNative.hstack(
-        height=22.0,
-        spacing=5.0,
-        align=Center,
-        padding=@UiNative.Insets::make(left=7.0, right=7.0),
-        class=if world.launch_at_login {
-          "bg-[#2C2C2E] rounded-[5px] border border-[#30D15844]"
-        } else {
-          "bg-[#242426] rounded-[5px] border border-[#FFFFFF10]"
-        },
-        [
-          status_dot(
-            if world.launch_at_login {
-              accent_green
-            } else {
-              ink_muted
-            },
-            size=5.0,
-          ),
-          ink_text(
-            "Login",
-            10.5,
-            if world.launch_at_login {
-              ink_primary
-            } else {
-              ink_tertiary
-            },
-            weight=Medium,
-          ),
-        ],
-      ),
-    ],
-  )
 
   let pause_pill = mini_pill_button(
     if world.paused {
@@ -633,7 +594,7 @@ fn footer_bar(world : @core.World) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
     spacing=6.0,
     align=Center,
     testid="popover-footer",
-    [left, login_pill, pause_pill, quit_btn],
+    [left, pause_pill, quit_btn],
   )
 }
 

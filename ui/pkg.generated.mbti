@@ -99,7 +99,6 @@ pub(all) enum PopoverMsg {
   ClearHold(@core.Channel)
   ToggleBlockedTray
   TogglePaused
-  ToggleLaunchAtLogin
   Undo
   Quit
   SetHover(String?)

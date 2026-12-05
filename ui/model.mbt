@@ -24,7 +24,6 @@ pub(all) enum PopoverMsg {
   ClearHold(@core.Channel)
   ToggleBlockedTray
   TogglePaused
-  ToggleLaunchAtLogin
   Undo
   Quit
   SetHover(String?)
@@ -87,8 +86,6 @@ pub fn update_model(
     ClearHold(ch) => (m, [CoreEvent(ClearHold(channel=ch))])
     ToggleBlockedTray => (m, [CoreEvent(ToggleBlockedTray)])
     TogglePaused => (m, [CoreEvent(TogglePaused)])
-    ToggleLaunchAtLogin =>
-      (m, [CoreEvent(SetLaunchAtLogin(!m.world.launch_at_login))])
     Undo => (m, [CoreEvent(Undo)])
     Quit => (m, [QuitApp])
     SetHover(uid) =>
