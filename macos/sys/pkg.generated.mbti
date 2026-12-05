@@ -1,0 +1,53 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "texoport/macaudiofixer/macos/sys"
+
+import {
+  "texoport/macaudiofixer/core",
+}
+
+// Values
+pub fn audio_default_device(@core.Channel) -> UInt32
+
+pub fn audio_devices(@core.Channel) -> Array[@core.ConnectedDevice]
+
+pub fn audio_install() -> Unit
+
+pub fn audio_set_default_device(@core.Channel, UInt32) -> Bool
+
+pub fn bridge_check() -> Bool
+
+pub fn drain_events() -> Array[NativeEvent]
+
+pub fn eprintln(String) -> Unit
+
+pub fn exit_process(Int32) -> Unit
+
+pub fn login_is_enabled() -> Bool
+
+pub fn login_set_enabled(Bool) -> Bool
+
+pub fn now_ms() -> Int64
+
+pub fn status_anchor_rect() -> (Double, Double, Double, Double)?
+
+pub fn status_install() -> Unit
+
+pub fn status_set_state(Int32, Bool, String) -> Unit
+
+// Errors
+
+// Types and methods
+pub(all) enum NativeEvent {
+  AudioDevicesChanged
+  DefaultInputChanged
+  DefaultOutputChanged
+  TrayClick
+  TrayOptionClick
+  TrayPause
+  TrayLogin
+  TrayQuit
+}
+
+// Type aliases
+
+// Traits

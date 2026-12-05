@@ -1,0 +1,112 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "texoport/macaudiofixer/ui"
+
+import {
+  "moonbitlang/core/debug",
+  "opraying/ui/Ui",
+  "texoport/macaudiofixer/core",
+}
+
+// Values
+pub let banner_gap : Double
+
+pub let banner_height : Double
+
+pub let blocked_header_height : Double
+
+pub let blocked_row_gap : Double
+
+pub let blocked_row_height : Double
+
+pub fn drag_target_index(Int32, Int32, Int32) -> Int32?
+
+pub fn drop_slot_at_y(@core.World, Double) -> Int32
+
+pub let drop_slot_height : Double
+
+pub let empty_ladder_height : Double
+
+pub let footer_height : Double
+
+pub fn has_status_banner(@core.World) -> Bool
+
+pub fn ladder_height(@core.World) -> Double
+
+pub fn ladder_top_y(@core.World) -> Double
+
+pub let outer_pad_bottom : Double
+
+pub let outer_pad_top : Double
+
+pub let outer_pad_x : Double
+
+pub fn popover_app(emit~ : (Out) -> Unit) -> @Ui.UiComp[Unit, PopoverModel, PopoverMsg, @Ui.NoEnv]
+
+pub fn popover_height(@core.World) -> Double
+
+pub fn popover_view(PopoverModel) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv]
+
+pub let popover_width : Double
+
+pub let row_actions_zone_width : Double
+
+pub let row_height : Double
+
+pub fn row_index_at_y(@core.World, Double) -> Int32?
+
+pub let row_stride : Double
+
+pub let section_header_gap : Double
+
+pub let section_header_height : Double
+
+pub let switcher_gap : Double
+
+pub let switcher_height : Double
+
+pub fn update_model(PopoverModel, PopoverMsg) -> (PopoverModel, Array[Out])
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum Out {
+  CoreEvent(@core.Event)
+  QuitApp
+}
+
+pub(all) struct PopoverModel {
+  world : @core.World
+  hovered_uid : String?
+  selected_index : Int32
+  drag_uid : String?
+  drag_drop_slot : Int32?
+}
+pub fn PopoverModel::new(@core.World) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PopoverMsg {
+  SyncWorld(@core.World)
+  SelectChannel(@core.Channel)
+  MoveToTop(@core.Channel, String)
+  MoveUp(@core.Channel, String)
+  MoveDown(@core.Channel, String)
+  MoveToIndex(@core.Channel, String, Int32)
+  BlockDevice(@core.Channel, String)
+  UnblockDevice(@core.Channel, String)
+  ForgetDevice(@core.Channel, String)
+  HoldDevice(@core.Channel, String)
+  ClearHold(@core.Channel)
+  ToggleBlockedTray
+  TogglePaused
+  ToggleLaunchAtLogin
+  Undo
+  Quit
+  SetHover(String?)
+  SetSelectedIndex(Int32)
+  DragUpdate(uid~ : String?, drop_slot~ : Int32?)
+}
+
+// Type aliases
+
+// Traits

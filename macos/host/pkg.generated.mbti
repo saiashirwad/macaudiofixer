@@ -1,0 +1,81 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "texoport/macaudiofixer/macos/host"
+
+import {
+  "moonbitlang/core/debug",
+  "opraying/objc2/AppKit",
+  "opraying/objc2/Foundation",
+  "opraying/ui-native/UiAppKit",
+  "texoport/macaudiofixer/core",
+  "texoport/macaudiofixer/ui",
+}
+
+// Values
+pub fn default_config_path() -> String
+
+pub fn mkdir_p(String) -> Unit raise IoError
+
+pub fn mkdtemp(String) -> String raise IoError
+
+pub fn read_text_file(String) -> String?
+
+pub fn rm_rf(String) -> Unit
+
+pub fn write_text_atomic(String, String) -> Unit raise IoError
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub suberror IoError {
+  EmptyPath
+  MkdirFailed(String)
+  WriteFailed(String)
+}
+pub impl Show for IoError
+
+// Types and methods
+pub struct AppController {
+  mut world : @core.World
+  // private fields
+}
+pub fn AppController::handle_ui_out(Self, @ui.Out) -> Unit
+pub fn AppController::load_config(Self) -> Unit
+pub fn AppController::new(config_path~ : String, host~ : &Host) -> Self
+pub fn AppController::send(Self, @core.Event) -> Unit
+pub fn AppController::sync_all_hardware(Self, is_device_list_change~ : Bool) -> Unit
+pub fn AppController::sync_hardware(Self, @core.Channel, is_device_list_change~ : Bool) -> Unit
+pub fn AppController::toggle_popover(Self) -> Unit
+
+pub struct LiveHost {
+  // private fields
+}
+pub fn LiveHost::new(@AppKit.NSApplication, config_path~ : String) -> Self
+pub fn LiveHost::set_popover(Self, Popover) -> Unit
+pub impl Host for LiveHost
+
+pub struct Popover {
+  // private fields
+}
+pub fn Popover::close(Self) -> Unit
+pub fn Popover::new(@AppKit.NSApplication, emit~ : (@ui.Out) -> Unit, offscreen? : Bool) -> Self
+pub fn Popover::render(Self, @core.World) -> Unit
+pub fn Popover::send_ui(Self, @ui.PopoverMsg) -> Unit
+pub fn Popover::surface(Self) -> @UiAppKit.AppKitSurface
+
+pub struct Timers {
+  // private fields
+}
+pub fn Timers::after(Self, Double, () -> Unit) -> Unit
+pub fn Timers::every(Self, Double, (@Foundation.NSTimer) -> Unit) -> @Foundation.NSTimer
+pub fn Timers::invalidate_all(Self) -> Unit
+pub fn Timers::new() -> Self
+
+// Type aliases
+
+// Traits
+pub(open) trait Host {
+  fn set_system_default(Self, @core.Channel, UInt32) -> Unit
+  fn save_config(Self, String) -> Unit
+  fn set_launch_at_login(Self, Bool) -> Unit
+  fn render(Self, @core.World) -> Unit
+  fn quit(Self) -> Unit
+}

@@ -1,0 +1,152 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "texoport/macaudiofixer/core"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn apply_saved_config(World, SavedConfig) -> World
+
+pub let hijack_settle_ms : Int64
+
+pub fn parse_config(String) -> SavedConfig
+
+pub fn serialize_config(SavedConfig) -> String
+
+pub fn step(World, Event) -> (World, Array[Effect])
+
+pub let undo_ttl_ms : Int64
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum Channel {
+  Input
+  Output
+}
+pub fn Channel::all() -> Array[Self]
+pub fn Channel::key(Self) -> String
+pub fn Channel::label(Self) -> String
+pub fn Channel::other(Self) -> Self
+pub fn Channel::short_label(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ChannelState {
+  ranked : Array[RankedEntry]
+  blocked : Array[RankedEntry]
+  connected : Array[ConnectedDevice]
+  current_default_id : UInt32
+  hold_uid : String?
+  last_hardware_change_ms : Int64
+  initialized : Bool
+}
+pub fn ChannelState::active_device(Self) -> ConnectedDevice?
+pub fn ChannelState::active_device_name(Self) -> String
+pub fn ChannelState::best_connected(Self) -> ConnectedDevice?
+pub fn ChannelState::connected_by_id(Self, UInt32) -> ConnectedDevice?
+pub fn ChannelState::connected_by_uid(Self, String) -> ConnectedDevice?
+pub fn ChannelState::empty() -> Self
+pub fn ChannelState::hold_device_name(Self) -> String?
+pub fn ChannelState::is_all_connected_blocked(Self) -> Bool
+pub fn ChannelState::is_uid_blocked(Self, String) -> Bool
+pub fn ChannelState::rank_index(Self, String) -> Int32?
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ConnectedDevice {
+  id : UInt32
+  uid : String
+  name : String
+  transport : Transport
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Effect {
+  SetSystemDefault(channel~ : Channel, device_id~ : UInt32)
+  PersistConfig
+  ApplyLaunchAtLogin(Bool)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Event {
+  HardwareSnapshot(channel~ : Channel, devices~ : Array[ConnectedDevice], default_id~ : UInt32, now_ms~ : Int64, is_device_list_change~ : Bool)
+  MoveToTop(channel~ : Channel, uid~ : String, now_ms~ : Int64)
+  MoveUp(channel~ : Channel, uid~ : String, now_ms~ : Int64)
+  MoveDown(channel~ : Channel, uid~ : String, now_ms~ : Int64)
+  MoveToIndex(channel~ : Channel, uid~ : String, index~ : Int32, now_ms~ : Int64)
+  BlockDevice(channel~ : Channel, uid~ : String, now_ms~ : Int64)
+  UnblockDevice(channel~ : Channel, uid~ : String, now_ms~ : Int64)
+  ForgetDevice(channel~ : Channel, uid~ : String, now_ms~ : Int64)
+  HoldDevice(channel~ : Channel, uid~ : String)
+  ClearHold(channel~ : Channel)
+  SelectChannel(Channel)
+  ToggleBlockedTray
+  TogglePaused
+  SetLaunchAtLogin(Bool)
+  SyncLaunchAtLogin(Bool)
+  SetPopoverOpen(Bool)
+  Undo
+  Tick(now_ms~ : Int64)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RankedEntry {
+  uid : String
+  name : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SavedConfig {
+  input_ranked : Array[RankedEntry]
+  input_blocked : Array[RankedEntry]
+  output_ranked : Array[RankedEntry]
+  output_blocked : Array[RankedEntry]
+  paused : Bool
+}
+pub fn SavedConfig::empty() -> Self
+pub fn SavedConfig::from_world(World) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Transport {
+  BuiltIn
+  Bluetooth
+  Usb
+  Display
+  Virtual
+  Other
+}
+pub fn Transport::from_code(Int32) -> Self
+pub fn Transport::label(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct UndoEntry {
+  label : String
+  channel : Channel
+  prev_ranked : Array[RankedEntry]
+  prev_blocked : Array[RankedEntry]
+  prev_hold : String?
+  expires_at_ms : Int64
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct World {
+  input : ChannelState
+  output : ChannelState
+  active_channel : Channel
+  paused : Bool
+  launch_at_login : Bool
+  popover_open : Bool
+  blocked_expanded : Bool
+  status_notice : String
+  undo : UndoEntry?
+}
+pub fn World::active_state(Self) -> ChannelState
+pub fn World::channel(Self, Channel) -> ChannelState
+pub fn World::default() -> Self
+pub fn World::has_any_hold(Self) -> Bool
+pub fn World::with_channel(Self, Channel, ChannelState) -> Self
+
+// Type aliases
+
+// Traits
