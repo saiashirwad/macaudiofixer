@@ -50,6 +50,8 @@ pub let slider_hit_x0 : Double
 
 pub let slider_hit_x1 : Double
 
+pub let slider_knob_d : Double
+
 pub fn slider_volume(@core.World, @core.Channel, String) -> Double?
 
 pub let top_pad : Double

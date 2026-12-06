@@ -13,10 +13,15 @@ pub let track_x0 : Double = 16.0
 ///|
 /// Right edge of the volume track; a full slider fill ends here, clear of the
 /// status marker.
-pub let track_x1 : Double = 180.0
+pub let track_x1 : Double = 176.0
 
 ///|
 pub let track_width : Double = track_x1 - track_x0
+
+///|
+/// Diameter of the slider's drag handle, centered on the fill end. At full
+/// volume its right edge (track_x1 + 6) stays clear of the status marker.
+pub let slider_knob_d : Double = 12.0
 
 ///|
 /// Center x of the status marker (live dot / next ring / ⊘).
@@ -28,7 +33,7 @@ pub let marker_x : Double = 192.0
 pub let slider_hit_x0 : Double = track_x0 - 8.0
 
 ///|
-pub let slider_hit_x1 : Double = track_x1 + 5.0
+pub let slider_hit_x1 : Double = track_x1 + slider_knob_d * 0.5 + 1.0
 
 ///|
 pub let name_x : Double = 206.0

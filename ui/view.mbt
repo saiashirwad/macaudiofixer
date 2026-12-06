@@ -278,20 +278,33 @@ fn device_row_node(
   } else {
     slider_volume(m.world, ch, entry.uid)
   }
-  if volume is Some(v) && v > 0.0 {
-    let (bar_h, bar_hex) = if is_held {
-      (6.0, accent_amber)
+  if volume is Some(v) {
+    let (bar_h, bar_hex, knob_hex) = if is_held {
+      (6.0, accent_amber, ink_primary)
     } else if is_live {
-      (6.0, phosphor)
+      (6.0, phosphor, ink_primary)
     } else {
-      (4.0, slider_idle)
+      (4.0, slider_idle, ink_tertiary)
     }
+    if v > 0.0 {
+      kids.push(
+        @UiNative.vstack(
+          width=(v * track_width).max(bar_h),
+          height=bar_h,
+          class="\{abs_pos(track_x0, cy - bar_h * 0.5)} bg-[\{bar_hex}] rounded-[\{px_str(bar_h * 0.5)}]",
+          testid="slider-fill-\{ch.key()}-\{entry.uid}",
+          [],
+        ),
+      )
+    }
+    // Drag handle at the current volume.
+    let r = slider_knob_d * 0.5
     kids.push(
       @UiNative.vstack(
-        width=(v * track_width).max(bar_h),
-        height=bar_h,
-        class="\{abs_pos(track_x0, cy - bar_h * 0.5)} bg-[\{bar_hex}] rounded-[\{px_str(bar_h * 0.5)}]",
-        testid="slider-fill-\{ch.key()}-\{entry.uid}",
+        width=slider_knob_d,
+        height=slider_knob_d,
+        class="\{abs_pos(track_x0 + v * track_width - r, cy - r)} bg-[\{knob_hex}] rounded-[\{px_str(r)}]",
+        testid="slider-knob-\{ch.key()}-\{entry.uid}",
         [],
       ),
     )
