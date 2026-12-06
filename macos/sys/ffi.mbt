@@ -258,7 +258,9 @@ pub fn audio_device_volume(ch : @core.Channel, id : UInt32) -> Double? {
 }
 
 ///|
-/// Set a device's volume scalar on every element that carries it.
+/// Set a device's volume scalar on every element that carries it via the
+/// coalesced background CoreAudio serial queue so slow USB devices (e.g.
+/// 75ms+ USB Audio Control transfers) never block the main UI thread.
 pub fn audio_set_device_volume(
   ch : @core.Channel,
   id : UInt32,
@@ -266,13 +268,13 @@ pub fn audio_set_device_volume(
 ) -> Bool {
   let bits = Float::from_double(volume.max(0.0).min(1.0)).reinterpret_as_uint()
   let elements = volume_elements(id, ch)
-  let mut ok = !elements.is_empty()
-  for e in elements {
-    if @CoreAudio.audio_set_property_u32(id, volume_address(ch, e), bits) != 0 {
-      ok = false
-    }
+  if elements.is_empty() {
+    return false
   }
-  ok
+  for e in elements {
+    @CoreAudio.audio_set_property_u32_async(id, volume_address(ch, e), bits)
+  }
+  true
 }
 
 ///|

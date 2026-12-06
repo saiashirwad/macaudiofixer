@@ -82,17 +82,8 @@ pub fn AppController::send(self : AppController, raw_ev : @core.Event) -> Unit {
     match eff {
       SetSystemDefault(channel~, device_id~) =>
         self.host.set_system_default(channel, device_id)
-      SetDeviceVolume(channel~, device_id~, volume~) => {
-        let hw_key = "\{channel.key()}:\{device_id}"
-        let last = self.last_hw_vol_ms.get(hw_key).unwrap_or(0L)
-        if now - last >= 40L {
-          self.host.set_device_volume(channel, device_id, volume)
-          self.last_hw_vol_ms.set(hw_key, now)
-          self.pending_hw_vol.remove(hw_key)
-        } else {
-          self.pending_hw_vol.set(hw_key, (channel, device_id, volume))
-        }
-      }
+      SetDeviceVolume(channel~, device_id~, volume~) =>
+        self.host.set_device_volume(channel, device_id, volume)
       PersistConfig => {
         let cfg = @core.SavedConfig::from_world(self.world)
         self.host.save_config(@core.serialize_config(cfg))
@@ -167,10 +158,10 @@ pub fn AppController::refresh_volume(
   id : UInt32,
 ) -> Unit {
   guard self.world.channel(ch).connected_by_id(id) is Some(d) else { return }
-  // Suppress CoreAudio echo notifications for 350ms after a user drag on this
-  // device so discrete USB hardware dB steps never snap the slider backwards.
+  // Suppress CoreAudio echo notifications for 600ms after a user drag on this
+  // device so slow USB hardware writes / discrete dB steps never snap the slider backwards.
   let user_key = "\{ch.key()}:\{d.uid}"
-  if @sys.now_ms() - self.last_user_vol_ms.get(user_key).unwrap_or(0L) < 350L {
+  if @sys.now_ms() - self.last_user_vol_ms.get(user_key).unwrap_or(0L) < 600L {
     return
   }
   let volume = @sys.audio_device_volume(ch, id)

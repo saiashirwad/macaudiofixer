@@ -176,7 +176,7 @@ async fn cmd_fetch_vendor() -> Unit {
     ("mbt-taffy", "1b3609216310f5626b2fca73e6aeacc45a34af66"),
     ("mbt-tailwind", "4667bdc8d2990afa64ed315bf328b0eecc260567"),
     ("mbt-fabric", "7627ed46504c42a376cff1e62f22691e467409ae"),
-    ("mbt-objc2", "bd20bf0d0cfd48d1bc0398c701d1e1a7299fc57a"),
+    ("mbt-objc2", "02f7175a86ade254c419615245b3b7d7a9a192b7"),
     ("mbt-js", "20bb779d454e574d76085d6204a8a90ba9970d7f"),
   ]
   @async.with_task_group(fn(group) {
