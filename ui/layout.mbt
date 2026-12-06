@@ -1,65 +1,87 @@
 ///|
-/// Shared pixel-exact popover geometry (`events.html`'s `V2`, `GEO.c3`, `lay2`,
-/// and `t2`) used by both `ui/view.mbt` and `macos/host/popover.mbt` for panel
-/// sizing, hover hit-testing, and drag-and-drop targeting.
+/// Shared pixel-exact popover geometry used by both `ui/view.mbt` and
+/// `macos/host/popover.mbt` for panel sizing, hover hit-testing, volume slider
+/// dragging, and drag-and-drop targeting.
 
 ///|
 pub let popover_width : Double = 400.0
 
 ///|
-/// Left edge of the per-row volume track (slider groove).
-pub let track_x0 : Double = 16.0
+/// Inset section card horizontal bounds.
+pub let card_x : Double = 12.0
 
 ///|
-/// Right edge of the volume track; a full slider fill ends here, clear of the
-/// status marker.
-pub let track_x1 : Double = 176.0
+pub let card_w : Double = popover_width - card_x * 2.0
+
+///|
+pub let card_pad_y : Double = 4.0
+
+///|
+/// Center x of the left status indicator (live dot / fallback ring / blocked).
+pub let marker_x : Double = 28.0
+
+///|
+/// Left edge of the device transport SF Symbol icon.
+pub let icon_x : Double = 42.0
+
+///|
+/// Left edge of the device name column.
+pub let name_x : Double = 64.0
+
+///|
+/// Left edge of the right-side per-row volume track (native slider).
+pub let track_x0 : Double = 230.0
+
+///|
+/// Right edge of the volume track.
+pub let track_x1 : Double = 336.0
 
 ///|
 pub let track_width : Double = track_x1 - track_x0
 
 ///|
-/// Diameter of the slider's drag handle, centered on the fill end. At full
-/// volume its right edge (track_x1 + 6) stays clear of the status marker.
+/// Diameter of the slider's drag handle, travelling strictly inside the track.
 pub let slider_knob_d : Double = 12.0
 
 ///|
-/// Center x of the status marker (live dot / next ring / ⊘).
-pub let marker_x : Double = 192.0
+/// Left edge of the right-aligned volume percentage readout.
+pub let pct_x : Double = 342.0
 
 ///|
-/// Pointer slop around the track that still grabs the slider; stops short of
-/// the status marker so marker clicks keep their hold/reorder behaviour.
-pub let slider_hit_x0 : Double = track_x0 - 8.0
+/// Pointer slop around the track that still grabs the slider, clear of the
+/// device name and marker columns.
+pub let slider_hit_x0 : Double = track_x0 - 6.0
 
 ///|
-pub let slider_hit_x1 : Double = track_x1 + slider_knob_d * 0.5 + 1.0
+pub let slider_hit_x1 : Double = track_x1 + 8.0
 
 ///|
-pub let name_x : Double = 206.0
+pub let top_pad : Double = 12.0
 
 ///|
-pub let top_pad : Double = 8.0
+pub let section_header_h : Double = 28.0
 
 ///|
-pub let section_header_h : Double = 30.0
+pub let ranked_row_h : Double = 34.0
 
 ///|
-pub let ranked_row_h : Double = 28.0
+pub let blocked_row_h : Double = 28.0
 
 ///|
-pub let blocked_row_h : Double = 26.0
+pub let blocked_sep_h : Double = 9.0
 
 ///|
-pub let section_gap : Double = 24.0
+pub let section_gap : Double = 16.0
 
 ///|
 #derive(Eq, Debug)
 pub(all) struct SectionLayout {
   head_y : Double
+  card_y : Double
   start_y : Double
   ranked_ys : Array[Double]
   rank_end_y : Double
+  divider_y : Double?
   blocked_ys : Array[Double]
   drop_slot_y : Double?
   end_y : Double
@@ -70,6 +92,7 @@ pub(all) struct SectionLayout {
 pub(all) struct CardLayout {
   input : SectionLayout
   output : SectionLayout
+  foot_sep_y : Double
   foot_y : Double
   height : Double
 }
@@ -111,8 +134,7 @@ fn find_entry(st : @core.ChannelState, uid : String) -> @core.RankedEntry? {
 }
 
 ///|
-/// Compute the live preview `(ranked, blocked)` lists for `ch` while dragging
-/// (matching `preview()` / `lists()` in `events.html`).
+/// Compute the live preview `(ranked, blocked)` lists for `ch` while dragging.
 pub fn preview_lists(
   world : @core.World,
   ch : @core.Channel,
@@ -206,7 +228,8 @@ fn build_section_layout(
     preview_lists(world, ch, drag)
   }
   let head_y = start_top
-  let mut y = head_y + section_header_h
+  let card_y = head_y + section_header_h
+  let mut y = card_y + card_pad_y
   let start_y = y
   let ranked_ys : Array[Double] = []
   for _ in ranked {
@@ -214,26 +237,37 @@ fn build_section_layout(
     y += ranked_row_h
   }
   let rank_end_y = y
-  let dragging_here = match drag {
-    Some(d) => d.channel == ch
+  let dragging_to_block = match drag {
+    Some(d) => d.channel == ch && d.target_zone == Block
     None => false
   }
   let committed_st = world.channel(ch)
   let committed_no_blocked = committed_st.blocked.is_empty()
-  let show_drop_slot = !committed && committed_no_blocked && dragging_here
+  let show_drop_slot = !committed && committed_no_blocked && dragging_to_block
   let blocked_ys : Array[Double] = []
+  let mut divider_y : Double? = None
   let drop_slot_y : Double? = if show_drop_slot {
     // Keep the "Drop to block" slot anchored below the committed ranked list
-    // so dragging into it doesn't shift the slot or time axis upward under the cursor.
+    // so dragging into it doesn't shift the slot upward under the cursor.
     let committed_rank_end = start_y +
       committed_st.ranked.length().to_double() * ranked_row_h
-    let slot_y = if y > committed_rank_end { y } else { committed_rank_end }
+    let base_end = if y > committed_rank_end { y } else { committed_rank_end }
+    let slot_y = if !ranked.is_empty() || !committed_st.ranked.is_empty() {
+      divider_y = Some(base_end + 4.0)
+      base_end + blocked_sep_h
+    } else {
+      base_end
+    }
     for _ in blocked {
       blocked_ys.push(slot_y)
     }
     y = slot_y + blocked_row_h
     Some(slot_y)
   } else {
+    if !blocked.is_empty() && !ranked.is_empty() {
+      divider_y = Some(y + 4.0)
+      y += blocked_sep_h
+    }
     for _ in blocked {
       blocked_ys.push(y)
       y += blocked_row_h
@@ -244,27 +278,37 @@ fn build_section_layout(
   if ranked.is_empty() && blocked.is_empty() && drop_slot_y is None {
     y += ranked_row_h
   }
-  let end_y = y
-  let next_top = y + section_gap
+  let end_y = y + card_pad_y
+  let next_top = end_y + section_gap
   (
-    { head_y, start_y, ranked_ys, rank_end_y, blocked_ys, drop_slot_y, end_y, },
+    {
+      head_y,
+      card_y,
+      start_y,
+      ranked_ys,
+      rank_end_y,
+      divider_y,
+      blocked_ys,
+      drop_slot_y,
+      end_y,
+    },
     next_top,
   )
 }
 
 ///|
-/// Compute vertical coordinates for both sections and the footer status line.
+/// Compute vertical coordinates for both sections and the footer status bar.
 pub fn compute_layout(
   world : @core.World,
   drag : DragPreview?,
   committed~ : Bool = false,
 ) -> CardLayout {
   let (input, y1) = build_section_layout(world, Input, drag, committed, top_pad)
-  let (output, y2) = build_section_layout(world, Output, drag, committed, y1)
-  // Footer sits where the section gap ends; 10pt bottom padding below it.
-  let foot_y = y2 - 4.0
-  let height = (foot_y + 26.0).max(140.0).min(680.0)
-  { input, output, foot_y, height, }
+  let (output, _y2) = build_section_layout(world, Output, drag, committed, y1)
+  let foot_sep_y = output.end_y + 12.0
+  let foot_y = foot_sep_y + 10.0
+  let height = (foot_y + 28.0).max(160.0).min(720.0)
+  { input, output, foot_sep_y, foot_y, height, }
 }
 
 ///|
@@ -314,7 +358,7 @@ pub fn row_hit_at_y(world : @core.World, y_from_top : Double) -> RowHit? {
 
 ///|
 /// Map a pointer Y offset while dragging a row in `ch` to its `(zone, index)`
-/// target (exact port of `t2(ch)` in `events.html`).
+/// target.
 pub fn drag_target_at_y(
   world : @core.World,
   ch : @core.Channel,

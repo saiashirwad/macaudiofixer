@@ -15,6 +15,9 @@ priv struct DragState {
   from_idx : Int32
   start_x : Double
   start_y : Double
+  /// Pointer offset from the grabbed row's vertical center so starting a drag
+  /// never jumps the row and swap thresholds stay symmetric.
+  grab_offset_y : Double
   active : Bool
 }
 
@@ -34,30 +37,24 @@ fn point_in_rect(
 let faceplate_radius : Double = 14.0
 
 ///|
-/// Dark card backdrop matching `#1c1e21` with `1px solid #ffffff1c` frame.
+/// Native macOS translucent vibrancy backdrop (`NSVisualEffectView`, behind-window
+/// HUD material) with continuous 14pt corners.
 fn make_popover_backdrop(width : Double, height : Double) -> @AppKit.NSView {
-  let cv = @AppKit.NSView::with_frame(
-    @CoreFoundation.CGRect::new(0.0, 0.0, width, height),
+  let frame = @CoreFoundation.CGRect::new(0.0, 0.0, width, height)
+  let vev = @AppKit.make_visual_effect_view(
+    frame,
+    material=@AppKit.NSVisualEffectMaterial::hud_window(),
+    blending_mode=@AppKit.NSVisualEffectBlendingMode::behind_window(),
+    state=@AppKit.NSVisualEffectState::active(),
+    passthrough_hit_test=true,
   )
-  cv.set_corner_radius(faceplate_radius, masks_to_bounds=false)
-  cv.set_background_rgba(28.0 / 255.0, 30.0 / 255.0, 33.0 / 255.0, 1.0)
-  if cv.layer() is Some(layer) {
+  vev.set_corner_radius(faceplate_radius, masks_to_bounds=true)
+  if vev.layer() is Some(layer) {
     layer.set_corner_curve(
       @QuartzCore.k_ca_corner_curve_continuous().unwrap_or("continuous"),
     )
-    layer.set_border_width(1.0)
-    layer.set_border_color(
-      Some(
-        @AppKit.NSColor::color_with_srgb_red(
-          1.0,
-          green=1.0,
-          blue=1.0,
-          alpha=0.11,
-        ).cg_color(),
-      ),
-    )
   }
-  cv
+  vev
 }
 
 ///|
@@ -133,10 +130,21 @@ fn create_popover_panel(
   content.set_wants_layer(true)
   let backdrop = make_popover_backdrop(width, height)
   let clip = @AppKit.NSView::with_frame(rect)
-  clip.set_corner_radius(faceplate_radius)
+  clip.set_corner_radius(faceplate_radius, masks_to_bounds=true)
   if clip.layer() is Some(layer) {
     layer.set_corner_curve(
       @QuartzCore.k_ca_corner_curve_continuous().unwrap_or("continuous"),
+    )
+    layer.set_border_width(1.0)
+    layer.set_border_color(
+      Some(
+        @AppKit.NSColor::color_with_srgb_red(
+          1.0,
+          green=1.0,
+          blue=1.0,
+          alpha=0.14,
+        ).cg_color(),
+      ),
     )
   }
   content.add_subview(backdrop)
@@ -201,7 +209,13 @@ fn resize_panel_views(
   width : Double,
   height : Double,
   reposition~ : Bool,
-) -> Unit {
+) -> Bool {
+  let (prev_w, prev_h) = layout_size.val
+  let size_changed = (prev_w - width).abs() > 0.5 ||
+    (prev_h - height).abs() > 0.5
+  if !size_changed && !reposition && visible.val {
+    return false
+  }
   layout_size.val = (width, height)
   let local_rect = @CoreFoundation.CGRect::new(0.0, 0.0, width, height)
   if offscreen {
@@ -225,6 +239,7 @@ fn resize_panel_views(
   if root_view is Some(rv) {
     rv.set_frame(local_rect)
   }
+  true
 }
 
 ///|
@@ -242,6 +257,7 @@ pub struct Popover {
   priv layout_size : Ref[(Double, Double)]
   priv last_world : Ref[@core.World]
   priv visible : Ref[Bool]
+  priv in_ui_emit : Ref[Bool]
   priv offscreen : Bool
   priv mut key_monitor : @Foundation.NSObject?
   priv mut mouse_monitor : @Foundation.NSObject?
@@ -254,6 +270,7 @@ pub fn Popover::new(
   emit~ : (@ui.Out) -> Unit,
   offscreen~ : Bool = false,
 ) -> Popover {
+  @sys.register_bundled_fonts()
   @UiAppKit.set_app_appearance(app, Some(true))
   let init_w = @ui.popover_width
   let init_h = @ui.popover_height(@core.World::default())
@@ -273,6 +290,7 @@ pub fn Popover::new(
   let layout_size : Ref[(Double, Double)] = { val: (init_w, init_h), }
   let last_world : Ref[@core.World] = { val: @core.World::default(), }
   let visible : Ref[Bool] = { val: false, }
+  let in_ui_emit : Ref[Bool] = { val: false, }
   let drag_state : Ref[DragState?] = { val: None, }
   let last_hover : Ref[(@core.Channel, String)?] = { val: None, }
   let last_hover_track : Ref[Bool] = { val: false, }
@@ -306,12 +324,19 @@ pub fn Popover::new(
     bring_to_front=base.bring_to_front,
     set_popover_frame=base.set_popover_frame,
     apply_visuals=base.apply_visuals,
+    apply_layout=base.apply_layout,
     set_tracked_states=base.set_tracked_states,
     custom_views=base.custom_views,
   )
+  let guarded_emit = fn(out : @ui.Out) {
+    let prev = in_ui_emit.val
+    in_ui_emit.val = true
+    emit(out)
+    in_ui_emit.val = prev
+  }
   let root = @UiNativeReconciler.mount_root(
     root_ops,
-    @ui.popover_app(emit~, animate=!offscreen),
+    @ui.popover_app(emit=guarded_emit, animate=!offscreen),
     (),
   )
   root.set_dark_mode(true)
@@ -419,17 +444,12 @@ pub fn Popover::new(
         } else {
           None
         }
-        // Pressing on a slider's track sets the volume right away and keeps
-        // following horizontal drags; name/marker presses stay hold/reorder.
+        // Let native `NSSlider` handle clicks and 120fps continuous drags directly.
         if hit_opt is Some(hit) &&
           @ui.in_slider_x(loc.x) &&
           @ui.slider_volume(w, hit.channel, hit.uid) is Some(_) {
           volume_drag.val = Some((hit.channel, hit.uid))
-          root.send(
-            @ui.VolumeDrag(hit.channel, hit.uid, @ui.volume_at_x(loc.x)),
-          )
-          root.flush()
-          return None
+          return Some(ev)
         }
         if hit_opt is Some(hit) {
           drag_state.val = Some({
@@ -439,6 +459,7 @@ pub fn Popover::new(
             from_idx: hit.index,
             start_x: loc.x,
             start_y: y_from_top,
+            grab_offset_y: y_from_top - hit.center_y,
             active: false,
           })
           return None
@@ -447,45 +468,46 @@ pub fn Popover::new(
       }
 
       if ev_type == @AppKit.NSEventType::left_mouse_dragged() {
-        if volume_drag.val is Some((ch, uid)) {
-          root.send(@ui.VolumeDrag(ch, uid, @ui.volume_at_x(loc.x)))
-          root.flush()
-          return None
+        if volume_drag.val is Some(_) {
+          return Some(ev)
         }
         if drag_state.val is Some(ds) {
           let dx = loc.x - ds.start_x
           let dy = y_from_top - ds.start_y
           let now_active = ds.active || dx * dx + dy * dy >= 16.0
           if now_active {
+            let row_center_y = y_from_top - ds.grab_offset_y
             let (tz, ti) = @ui.drag_target_at_y(
               w,
               ds.channel,
               ds.from_zone,
-              y_from_top,
+              row_center_y,
             )
             let preview : @ui.DragPreview = {
               channel: ds.channel,
               uid: ds.uid,
               from_zone: ds.from_zone,
               from_index: ds.from_idx,
-              pointer_y: y_from_top,
+              pointer_y: row_center_y,
               target_zone: tz,
               target_index: ti,
             }
             let next_h = @ui.popover_height(w, drag=Some(preview))
             if (next_h - cur_h).abs() > 0.5 {
-              resize_panel_views(
-                win,
-                backdrop,
-                clip,
-                root_view,
-                layout_size,
-                visible,
-                offscreen,
-                @ui.popover_width,
-                next_h,
-                reposition=false,
-              )
+              if resize_panel_views(
+                  win,
+                  backdrop,
+                  clip,
+                  root_view,
+                  layout_size,
+                  visible,
+                  offscreen,
+                  @ui.popover_width,
+                  next_h,
+                  reposition=false,
+                ) {
+                win.invalidate_shadow()
+              }
             }
             drag_state.val = Some({ ..ds, active: true, })
             root.send(@ui.DragMove(preview))
@@ -503,25 +525,27 @@ pub fn Popover::new(
           root.send(@ui.VolumeDragEnd)
           root.flush()
           update_hover()
-          return None
+          return Some(ev)
         }
         if drag_state.val is Some(ds) {
           drag_state.val = None
           if ds.active {
             let next_h = @ui.popover_height(w)
             if (next_h - cur_h).abs() > 0.5 {
-              resize_panel_views(
-                win,
-                backdrop,
-                clip,
-                root_view,
-                layout_size,
-                visible,
-                offscreen,
-                @ui.popover_width,
-                next_h,
-                reposition=false,
-              )
+              if resize_panel_views(
+                  win,
+                  backdrop,
+                  clip,
+                  root_view,
+                  layout_size,
+                  visible,
+                  offscreen,
+                  @ui.popover_width,
+                  next_h,
+                  reposition=false,
+                ) {
+                win.invalidate_shadow()
+              }
             }
             root.send(@ui.DragEnd)
             root.flush()
@@ -573,6 +597,7 @@ pub fn Popover::new(
     layout_size,
     last_world,
     visible,
+    in_ui_emit,
     offscreen,
     key_monitor,
     mouse_monitor,
@@ -605,7 +630,7 @@ pub fn Popover::render_at(
   let was_visible = self.visible.val
   let w = @ui.popover_width
   let h = @ui.popover_height(world, drag~)
-  resize_panel_views(
+  let resized = resize_panel_views(
     self.win,
     self.backdrop,
     self.clip,
@@ -618,12 +643,16 @@ pub fn Popover::render_at(
     reposition=!was_visible,
   )
   self.root.send(@ui.SyncWorld(world, now_ms~, tz_offset_min~))
-  match drag {
-    Some(d) => self.root.send(@ui.DragMove(d))
-    None => self.root.send(@ui.DragCancel)
+  if !self.in_ui_emit.val {
+    match drag {
+      Some(d) => self.root.send(@ui.DragMove(d))
+      None => self.root.send(@ui.DragCancel)
+    }
+    self.root.flush()
   }
-  self.root.flush()
-  self.win.invalidate_shadow()
+  if resized || !was_visible {
+    self.win.invalidate_shadow()
+  }
 
   if !was_visible {
     self.visible.val = true

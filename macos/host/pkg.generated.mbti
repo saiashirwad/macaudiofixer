@@ -41,6 +41,7 @@ pub struct AppController {
   mut world : @core.World
   // private fields
 }
+pub fn AppController::flush_pending_volumes(Self) -> Unit
 pub fn AppController::handle_ui_out(Self, @ui.Out) -> Unit
 pub fn AppController::load_config(Self) -> Unit
 pub fn AppController::load_history(Self) -> Unit

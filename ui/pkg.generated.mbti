@@ -12,6 +12,14 @@ pub fn active_uid_for(@core.ChannelState, Array[@core.RankedEntry]) -> String?
 
 pub let blocked_row_h : Double
 
+pub let blocked_sep_h : Double
+
+pub let card_pad_y : Double
+
+pub let card_w : Double
+
+pub let card_x : Double
+
 pub fn compute_layout(@core.World, DragPreview?, committed? : Bool) -> CardLayout
 
 pub fn drag_target_at_y(@core.World, @core.Channel, RowZone, Double) -> (RowZone, Int32)
@@ -20,6 +28,8 @@ pub fn footer_text(PopoverModel) -> String
 
 pub fn format_clock_time(Int64, Int64, tz_offset_min? : Int32) -> String
 
+pub let icon_x : Double
+
 pub fn in_slider_x(Double) -> Bool
 
 pub let marker_x : Double
@@ -27,6 +37,8 @@ pub let marker_x : Double
 pub let name_x : Double
 
 pub fn next_fallback_uid(@core.ChannelState, Array[@core.RankedEntry], String?) -> String?
+
+pub let pct_x : Double
 
 pub fn popover_app(emit~ : (Out) -> Unit, animate? : Bool) -> @Ui.UiComp[Unit, PopoverModel, PopoverMsg, @Ui.NoEnv]
 
@@ -73,6 +85,7 @@ pub fn volume_at_x(Double) -> Double
 pub(all) struct CardLayout {
   input : SectionLayout
   output : SectionLayout
+  foot_sep_y : Double
   foot_y : Double
   height : Double
 }
@@ -92,6 +105,7 @@ pub(all) struct DragPreview {
 #derive(Eq, @debug.Debug)
 pub(all) enum Out {
   CoreEvent(@core.Event)
+  FlushVolume
   QuitApp
 }
 
@@ -141,9 +155,11 @@ pub(all) enum RowZone {
 #derive(Eq, @debug.Debug)
 pub(all) struct SectionLayout {
   head_y : Double
+  card_y : Double
   start_y : Double
   ranked_ys : Array[Double]
   rank_end_y : Double
+  divider_y : Double?
   blocked_ys : Array[Double]
   drop_slot_y : Double?
   end_y : Double

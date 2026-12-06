@@ -27,13 +27,21 @@ let audio_subs : Array[@Objc2Runtime.Subscription] = []
 let volume_subs : Map[String, Array[@Objc2Runtime.Subscription]] = Map([])
 
 ///|
+/// Cached settable volume elements per `"<channel>:<device id>"` so continuous
+/// slider drags avoid repeating 3–6 CoreAudio property-info IPC calls per event.
+let volume_elem_cache : Map[String, Array[UInt32]] = Map([])
+
+///|
 let tray_item : Ref[@AppKit.SystemTrayItem?] = { val: None, }
 
 ///|
-let tray_mode : Ref[Int32] = { val: 0, }
+let tray_mode : Ref[Int32] = { val: -1, }
 
 ///|
 let tray_login_enabled : Ref[Bool] = { val: false, }
+
+///|
+let tray_last_tooltip : Ref[String] = { val: "", }
 
 ///|
 let fonts_registered : Ref[Bool] = { val: false, }
@@ -214,10 +222,17 @@ fn volume_settable(id : UInt32, ch : @core.Channel, element : UInt32) -> Bool {
 /// Elements carrying the device's adjustable volume: the main element when it
 /// is settable, otherwise whichever of channels 1 and 2 are; empty if none.
 fn volume_elements(id : UInt32, ch : @core.Channel) -> Array[UInt32] {
-  if volume_settable(id, ch, 0U) {
-    return [0U]
+  let key = "\{ch.key()}:\{id}"
+  if volume_elem_cache.get(key) is Some(cached) {
+    return cached
   }
-  [1U, 2U].filter(fn(e) { volume_settable(id, ch, e) })
+  let elems = if volume_settable(id, ch, 0U) {
+    [0U]
+  } else {
+    [1U, 2U].filter(fn(e) { volume_settable(id, ch, e) })
+  }
+  volume_elem_cache.set(key, elems)
+  elems
 }
 
 ///|
@@ -277,6 +292,7 @@ pub fn audio_watch_volumes(ch : @core.Channel, ids : Array[UInt32]) -> Unit {
       }
     }
     volume_subs.remove(k)
+    volume_elem_cache.remove(k)
   }
   for i in 0..<ids.length() {
     let id = ids[i]
@@ -402,12 +418,22 @@ pub fn status_set_state(
   login_enabled : Bool,
   tooltip : String,
 ) -> Unit {
+  let mode_changed = tray_mode.val != mode
+  let tip_changed = tray_last_tooltip.val != tooltip
   tray_mode.val = mode
   tray_login_enabled.val = login_enabled
+  tray_last_tooltip.val = tooltip
+  if !mode_changed && !tip_changed {
+    return
+  }
   match tray_item.val {
     Some(tray) => {
-      apply_tray_icon(tray, mode)
-      tray.set_tooltip(Some(tooltip))
+      if mode_changed {
+        apply_tray_icon(tray, mode)
+      }
+      if tip_changed {
+        tray.set_tooltip(Some(tooltip))
+      }
     }
     None => ()
   }

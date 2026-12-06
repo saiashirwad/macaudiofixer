@@ -9,7 +9,7 @@ import {
 
 ///|
 /// MacAudioFixer automation:
-///   moon run dev.mbtx <check|build|smoke|shots|install|uninstall|fetch-vendor|package> [args...]
+///   moon run dev.mbtx <check|build|smoke|shots|install|uninstall|fetch-vendor|link-local|package> [args...]
 
 ///|
 let app_name = "MacAudioFixer"
@@ -51,26 +51,21 @@ async fn sh(
 
 ///|
 async fn ok(prog : String, args : Array[String]) -> Bool {
-  @process.run(
-    prog,
-    args,
-    stdout=Discard,
-    stderr=Discard,
-    accepted_exit_code=fn(_) { true },
-  ).exit_code ==
+  @process.run(prog, args, stdout=Discard, stderr=Discard, accepted_exit_code=fn(
+    _,
+  ) {
+    true
+  }).exit_code ==
   0
 }
 
 ///|
 async fn out(prog : String, args : Array[String], cwd? : StringView) -> String {
-  let res = @process.run(
-    prog,
-    args,
-    cwd?,
-    stdout=Collect,
-    stderr=Discard,
-    accepted_exit_code=fn(_) { true },
-  )
+  let res = @process.run(prog, args, cwd?, stdout=Collect, stderr=Discard, accepted_exit_code=fn(
+    _,
+  ) {
+    true
+  })
   if res.exit_code == 0 {
     res.stdout_text().trim().to_owned()
   } else {
@@ -84,7 +79,31 @@ async fn mbt_env(target : String) -> Map[String, String] {
     Some(s) if !s.is_empty() => s
     _ => out("xcrun", ["--sdk", "macosx", "--show-sdk-path"])
   }
-  Map([("OBJC2_SDKROOT", sdk), ("MBT_TARGET", target)])
+  let env : Map[String, String] = Map([
+    ("OBJC2_SDKROOT", sdk),
+    ("MBT_TARGET", target),
+  ])
+  let has_moon_home = match @env.get_env_var("MOON_HOME") {
+    Some(s) if !s.is_empty() => true
+    _ => false
+  }
+  if !has_moon_home {
+    // When vendor/* are symlinked to local mbt-* repos (untrimmed ui-native),
+    // reuse the sibling mbt-platforms local registry so linux/jni/win32 resolve.
+    for
+      candidate in [
+        "../../../mbt-platforms/local-registry/moon-home", "../../mbt-platforms/local-registry/moon-home",
+      ] {
+      if @fs.exists(candidate) {
+        let abs = out("sh", ["-c", "cd \"$1\" && pwd", "_", candidate])
+        if !abs.is_empty() {
+          env.set("MOON_HOME", abs)
+          break
+        }
+      }
+    }
+  }
+  env
 }
 
 ///|
@@ -109,17 +128,55 @@ async fn git_pin(dir : String, url : String, sha : String) -> Unit {
 }
 
 ///|
+async fn cmd_link_local(base_dir : String) -> Unit {
+  let root = if !base_dir.is_empty() {
+    base_dir
+  } else {
+    out("sh", ["-c", "cd ../../github 2>/dev/null && pwd", "_"])
+  }
+  if root.is_empty() || !@fs.exists("\{root}/mbt-ui-native") {
+    fail(
+      "local mbt-* workspace not found (pass path, e.g. moon run dev.mbtx link-local ~/Workspace/github)",
+    )
+    return
+  }
+  @fs.mkdir("vendor", recursive=true, allow_existing=true)
+  let repos : ReadOnlyArray[String] = [
+    "mbt-ui-native", "mbt-ui", "mbt-reactive", "mbt-reconciler", "mbt-taffy", "mbt-tailwind",
+    "mbt-fabric", "mbt-objc2", "mbt-js",
+  ]
+  for repo in repos {
+    let target = "\{root}/\{repo}"
+    if !@fs.exists(target) {
+      fail("missing local repo: \{target}")
+      return
+    }
+    let link = "vendor/\{repo}"
+    sh("rm", ["-rf", link])
+    @fs.symlink(target~, link)
+  }
+  println("Linked vendor/mbt-* -> \{root}/mbt-*")
+}
+
+///|
 async fn cmd_fetch_vendor() -> Unit {
+  // Never run fetch-vendor's destructive backend trim over symlinked local repos.
+  if ok("test", ["-L", "vendor/mbt-ui-native"]) {
+    fail(
+      "vendor/mbt-ui-native is a symlink to a local checkout; remove vendor/ first before running fetch-vendor",
+    )
+    return
+  }
   @fs.mkdir("vendor", recursive=true, allow_existing=true)
   let repos : ReadOnlyArray[(String, String)] = [
-    ("mbt-ui-native", "83fe4c76c1a698b64ee4238fbccfb6ff6c6aa817"),
-    ("mbt-ui", "979493ceef2c901b118319afd85c16faf0befd3b"),
+    ("mbt-ui-native", "234f1620735e6542e7165c33c6f7f11d0a804535"),
+    ("mbt-ui", "3132fce2006ab156deef8cef561a5bc47975db95"),
     ("mbt-reactive", "3ad250c1b55d257f25c9a27b3ce9a4872e52bdb5"),
     ("mbt-reconciler", "8c075f0d0e9e479814d6b9055d6f7273730e7b3d"),
-    ("mbt-taffy", "d086ef345be9d960618c321b6eda14eb5769e492"),
-    ("mbt-tailwind", "3fad103b11d83d0c1c4c8ba9f3ad3555bdcf2e3f"),
-    ("mbt-fabric", "e3a4fcb853fc5ec4cb8c94fa12b5a298ca68ad88"),
-    ("mbt-objc2", "2d38312216f425712660b1dc1e6e857a38754201"),
+    ("mbt-taffy", "1b3609216310f5626b2fca73e6aeacc45a34af66"),
+    ("mbt-tailwind", "4667bdc8d2990afa64ed315bf328b0eecc260567"),
+    ("mbt-fabric", "7627ed46504c42a376cff1e62f22691e467409ae"),
+    ("mbt-objc2", "bd20bf0d0cfd48d1bc0398c701d1e1a7299fc57a"),
     ("mbt-js", "20bb779d454e574d76085d6204a8a90ba9970d7f"),
   ]
   @async.with_task_group(fn(group) {
@@ -138,25 +195,20 @@ async fn cmd_fetch_vendor() -> Unit {
           git_pin(
             "\{dir}/generated",
             out("git", ["-C", "\{dir}/generated", "remote", "get-url", "origin"]),
-            "3d87f9cae70a6e270ad80371773f2ca43db6a490",
+            "05f12345e12c935b3893fd748be2203752886d9a",
           )
         }
       })
     }
   })
 
-  for p in [
-    "vendor/mbt-linux",
-    "vendor/mbt-jni",
-    "vendor/mbt-win32",
-    "vendor/mbt-ui-native/UiGtk",
-    "vendor/mbt-ui-native/UiAndroid",
-    "vendor/mbt-ui-native/UiWin32",
-    "vendor/mbt-ui-native/examples/notebook/linux",
-    "vendor/mbt-ui-native/examples/notebook/android",
-    "vendor/mbt-ui-native/examples/notebook/windows",
-    "vendor/mbt-ui-native/examples/notebook/win32",
-  ] {
+  for
+    p in [
+      "vendor/mbt-linux", "vendor/mbt-jni", "vendor/mbt-win32", "vendor/mbt-ui-native/UiGtk",
+      "vendor/mbt-ui-native/UiAndroid", "vendor/mbt-ui-native/UiWin32", "vendor/mbt-ui-native/examples/notebook/linux",
+      "vendor/mbt-ui-native/examples/notebook/android", "vendor/mbt-ui-native/examples/notebook/windows",
+      "vendor/mbt-ui-native/examples/notebook/win32",
+    ] {
     @fs.remove(p, recursive=true, allow_missing=true)
   }
   let mod_path = "vendor/mbt-ui-native/moon.mod"
@@ -210,9 +262,10 @@ async fn find_signing_identity() -> String {
   if @env.get_env_var("CODESIGN_IDENTITY") is Some(id) && !id.is_empty() {
     return id
   }
-  for line in out("security", ["find-identity", "-v", "-p", "codesigning"]).split(
-    "\n",
-  ) {
+  for
+    line in out("security", ["find-identity", "-v", "-p", "codesigning"]).split(
+      "\n",
+    ) {
     if line.contains("Developer ID Application") ||
       line.contains("Apple Development") {
       let parts = line.split("\"").collect()
@@ -283,16 +336,13 @@ async fn cmd_build(config : String) -> Unit {
   } else {
     "--timestamp=none"
   }
-  sh("codesign", [
-    "--force",
-    ..opts,
-    ts,
-    "--entitlements",
-    "Resources/MacAudioFixer.entitlements",
-    "--sign",
-    id,
-    app,
-  ])
+  sh(
+    "codesign",
+    [
+      "--force", ..opts, ts, "--entitlements", "Resources/MacAudioFixer.entitlements",
+      "--sign", id, app,
+    ],
+  )
   verify_app(app)
   println("Built \{app} (signed: \{if id == "-" { "ad-hoc" } else { id }})")
 }
@@ -348,12 +398,13 @@ async fn cmd_uninstall() -> Unit {
   }
   let agent = "\{home}/Library/LaunchAgents/\{bundle_id}.plist"
   ignore(ok("pkill", ["-x", app_name]))
-  for p in [
-    "/Applications/\{app_name}.app",
-    "\{xdg}/macaudiofixer",
-    agent,
-    "\{home}/Library/Preferences/\{bundle_id}.plist",
-  ] {
+  for
+    p in [
+      "/Applications/\{app_name}.app",
+      "\{xdg}/macaudiofixer",
+      agent,
+      "\{home}/Library/Preferences/\{bundle_id}.plist",
+    ] {
     @fs.remove(p, recursive=true, allow_missing=true)
   }
   println("Uninstalled \{app_name}.")
@@ -373,19 +424,16 @@ async fn cmd_package(raw_version : String) -> Unit {
   sh("ditto", ["dist/\{app_name}.app", "\{root}/\{app_name}.app"])
   @fs.symlink(target="/Applications", "\{root}/Applications")
   sh("hdiutil", [
-    "create",
-    "-volname",
-    app_name,
-    "-srcfolder",
-    root,
-    "-ov",
-    "-format",
-    "UDZO",
+    "create", "-volname", app_name, "-srcfolder", root, "-ov", "-format", "UDZO",
     dmg,
   ])
   @fs.remove(root, recursive=true, allow_missing=true)
   let sha = out("shasum", ["-a", "256", dmg_name], cwd="dist")
-  @fs.write_text("dist/SHA256SUMS.txt", "\{sha}\n", create_mode=CreateOrTruncate)
+  @fs.write_text(
+    "dist/SHA256SUMS.txt",
+    "\{sha}\n",
+    create_mode=CreateOrTruncate,
+  )
   println("Ready: \{dmg}")
 }
 
@@ -394,7 +442,7 @@ async fn main {
   let args = @env.args()
   guard args.length() >= 2 else {
     fail(
-      "usage: moon run dev.mbtx <check|build|smoke|shots|install|uninstall|fetch-vendor|package> [args...]",
+      "usage: moon run dev.mbtx <check|build|smoke|shots|install|uninstall|fetch-vendor|link-local|package> [args...]",
     )
     return
   }
@@ -402,11 +450,19 @@ async fn main {
     "check" => cmd_check()
     "build" => cmd_build(if args.length() >= 3 { args[2] } else { "release" })
     "smoke" =>
-      cmd_smoke(if args.length() >= 3 { args[2] } else { "dist/\{app_name}.app" })
+      cmd_smoke(
+        if args.length() >= 3 {
+          args[2]
+        } else {
+          "dist/\{app_name}.app"
+        },
+      )
     "shots" => cmd_shots()
     "install" => cmd_install()
     "uninstall" => cmd_uninstall()
     "fetch-vendor" => cmd_fetch_vendor()
+    "link-local" =>
+      cmd_link_local(if args.length() >= 3 { args[2] } else { "" })
     "package" => {
       guard args.length() >= 3 else {
         fail("usage: moon run dev.mbtx package VERSION")

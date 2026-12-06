@@ -7,6 +7,9 @@ pub struct AppController {
   priv config_path : String
   priv history_path : String
   priv host : &Host
+  priv last_user_vol_ms : Map[String, Int64]
+  priv last_hw_vol_ms : Map[String, Int64]
+  priv pending_hw_vol : Map[String, (@core.Channel, UInt32, Double)]
 }
 
 ///|
@@ -19,6 +22,9 @@ pub fn AppController::new(
     config_path,
     history_path: history_path_for(config_path),
     host,
+    last_user_vol_ms: Map([]),
+    last_hw_vol_ms: Map([]),
+    pending_hw_vol: Map([]),
   }
 }
 
@@ -64,15 +70,29 @@ fn stamp_now(ev : @core.Event, now_ms : Int64) -> @core.Event {
 
 ///|
 pub fn AppController::send(self : AppController, raw_ev : @core.Event) -> Unit {
-  let ev = stamp_now(raw_ev, @sys.now_ms())
+  let now = @sys.now_ms()
+  if raw_ev is UserSetVolume(channel~, uid~, volume~) {
+    ignore(volume)
+    self.last_user_vol_ms.set("\{channel.key()}:\{uid}", now)
+  }
+  let ev = stamp_now(raw_ev, now)
   let (next_w, effects) = @core.step(self.world, ev)
   self.world = next_w
   for eff in effects {
     match eff {
       SetSystemDefault(channel~, device_id~) =>
         self.host.set_system_default(channel, device_id)
-      SetDeviceVolume(channel~, device_id~, volume~) =>
-        self.host.set_device_volume(channel, device_id, volume)
+      SetDeviceVolume(channel~, device_id~, volume~) => {
+        let hw_key = "\{channel.key()}:\{device_id}"
+        let last = self.last_hw_vol_ms.get(hw_key).unwrap_or(0L)
+        if now - last >= 40L {
+          self.host.set_device_volume(channel, device_id, volume)
+          self.last_hw_vol_ms.set(hw_key, now)
+          self.pending_hw_vol.remove(hw_key)
+        } else {
+          self.pending_hw_vol.set(hw_key, (channel, device_id, volume))
+        }
+      }
       PersistConfig => {
         let cfg = @core.SavedConfig::from_world(self.world)
         self.host.save_config(@core.serialize_config(cfg))
@@ -86,12 +106,35 @@ pub fn AppController::send(self : AppController, raw_ev : @core.Event) -> Unit {
 }
 
 ///|
+/// Flush any throttled hardware volume writes immediately (e.g. on slider release).
+pub fn AppController::flush_pending_volumes(self : AppController) -> Unit {
+  if self.pending_hw_vol.is_empty() {
+    return
+  }
+  let now = @sys.now_ms()
+  let entries : Array[(String, (@core.Channel, UInt32, Double))] = []
+  for k, v in self.pending_hw_vol {
+    entries.push((k, v))
+  }
+  self.pending_hw_vol.clear()
+  for entry in entries {
+    let (hw_key, (ch, id, vol)) = entry
+    self.host.set_device_volume(ch, id, vol)
+    self.last_hw_vol_ms.set(hw_key, now)
+    if self.world.channel(ch).connected_by_id(id) is Some(d) {
+      self.last_user_vol_ms.set("\{ch.key()}:\{d.uid}", now)
+    }
+  }
+}
+
+///|
 pub fn AppController::handle_ui_out(
   self : AppController,
   out : @ui.Out,
 ) -> Unit {
   match out {
     CoreEvent(ev) => self.send(ev)
+    FlushVolume => self.flush_pending_volumes()
     QuitApp => self.host.quit()
   }
 }
@@ -124,8 +167,19 @@ pub fn AppController::refresh_volume(
   id : UInt32,
 ) -> Unit {
   guard self.world.channel(ch).connected_by_id(id) is Some(d) else { return }
+  // Suppress CoreAudio echo notifications for 350ms after a user drag on this
+  // device so discrete USB hardware dB steps never snap the slider backwards.
+  let user_key = "\{ch.key()}:\{d.uid}"
+  if @sys.now_ms() - self.last_user_vol_ms.get(user_key).unwrap_or(0L) < 350L {
+    return
+  }
   let volume = @sys.audio_device_volume(ch, id)
-  if volume != d.volume {
+  let changed = match (volume, d.volume) {
+    (Some(a), Some(b)) => (a - b).abs() > 0.002
+    (None, None) => false
+    _ => true
+  }
+  if changed {
     self.send(VolumeObserved(channel=ch, uid=d.uid, volume~))
   }
 }

@@ -2,63 +2,118 @@
 /// Visual tokens and pure `UiNative` styling helpers for the priority popover.
 
 ///|
-let card_bg : String = "#1C1E21"
+/// Translucent dark slate overlay layered atop the native macOS
+/// `NSVisualEffectView` HUD backdrop (also renders cleanly offscreen).
+let card_bg : String = "#16181CC8"
 
 ///|
-let ink_primary : String = "#ECEFF2"
+/// Elevated grouped section card fill and hairline border.
+let section_card_bg : String = "#FFFFFF09"
 
 ///|
-let ink_secondary : String = "#B9C0C7"
+let section_card_border : String = "#FFFFFF0E"
 
 ///|
-let ink_tertiary : String = "#858D95"
+let divider_hairline : String = "#FFFFFF12"
 
 ///|
-let ink_muted : String = "#5C636B"
+let ink_primary : String = "#F3F5F8"
+
+///|
+let ink_secondary : String = "#C6CDD6"
+
+///|
+let ink_tertiary : String = "#8A929D"
+
+///|
+let section_heading_ink : String = "#9FA7B3"
+
+///|
+let transparent_bg : String = "#00000000"
+
+///|
+let ink_muted : String = "#636B76"
 
 ///|
 /// Live device slider fill and dot.
-let phosphor : String = "#5CE8F5"
+let phosphor : String = "#47E3F3"
+
+///|
+let phosphor_halo : String = "#47E3F326"
+
+///|
+let phosphor_row_bg : String = "#FFFFFF12"
+
+///|
+let phosphor_row_hover_bg : String = "#FFFFFF1A"
 
 ///|
 /// Hollow fallback ring outline.
-let phosphor_ring : String = "#5CE8F5AA"
+let phosphor_ring : String = "#47E3F3A8"
 
 ///|
 /// Held device slider fill and dot, and "Back to auto" pill text.
 let accent_amber : String = "#F5A623"
 
 ///|
-/// Amber-tinted "Back to auto" pill fill (no outline).
-let amber_pill_bg : String = "#F5A62324"
+let accent_amber_halo : String = "#F5A62328"
+
+///|
+let amber_row_bg : String = "#F5A6231A"
+
+///|
+let amber_row_hover_bg : String = "#F5A62324"
+
+///|
+/// Amber-tinted "Back to auto" pill fill and border.
+let amber_pill_bg : String = "#F5A62322"
+
+///|
+let amber_pill_border : String = "#F5A62348"
 
 ///|
 /// Active drop-to-block slot.
 let accent_red : String = "#FF6B5E"
 
 ///|
-let accent_red_soft : String = "#FF6B5EAA"
+let accent_red_bg : String = "#FF6B5E1A"
 
 ///|
-/// Connected (non-live) hairline (~18% white).
-let track_connected : String = "#FFFFFF2E"
+let accent_red_border : String = "#FF6B5E70"
 
 ///|
-/// Slider fill for connected devices that aren't live (hue means live/held only).
-let slider_idle : String = "#FFFFFF40"
+/// Solid cool-grey slider tint for connected non-live devices.
+let slider_idle : String = "#8E97A3"
 
 ///|
-/// Blocked row connected hairline (~10% white).
-let track_blocked : String = "#FFFFFF1A"
+let row_hover_bg : String = "#FFFFFF0D"
 
 ///|
-let row_hover_bg : String = "#FFFFFF0A"
+let row_drag_bg : String = "#23272FEB"
 
 ///|
-let row_drag_bg : String = "#FFFFFF12"
+let row_drag_border : String = "#FFFFFF34"
 
 ///|
-let drop_border_idle : String = "#FFFFFF22"
+let row_drag_block_bg : String = "#331F22EB"
+
+///|
+let row_drag_block_border : String = "#FF6B5E78"
+
+///|
+let drop_slot_idle_bg : String = "#FFFFFF07"
+
+///|
+let drop_border_idle : String = "#FFFFFF20"
+
+///|
+let pill_muted_bg : String = "#FFFFFF09"
+
+///|
+let blocked_pill_ink : String = "#6F7782"
+
+///|
+let footer_dot_auto : String = "#47E3F3B3"
 
 ///|
 fn truncate_label(s : String, max_chars : Int32) -> String {
@@ -110,7 +165,7 @@ fn ink_text(
 }
 
 ///|
-/// Absolutely positioned single-line text box inside a `ZStack` with exact
+/// Absolutely positioned single-line box inside a `ZStack` with exact
 /// horizontal justification (`Start` / `Center` / `End`) and vertical centering.
 fn placed_box(
   left : Double,

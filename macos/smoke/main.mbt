@@ -585,17 +585,31 @@ fn run_ui_smoke(app : @AppKit.NSApplication, args : Array[String]) -> Unit {
       "popover-root missing",
     )
     expect(
-      cs.frame_by_testid("slider-fill-output-pods") is Some(_),
+      cs.frame_by_testid("slider-output-pods") is Some(_),
       "live output slider missing",
     )
     expect(
-      cs.frame_by_testid("slider-fill-output-studio") is None,
+      cs.frame_by_testid("slider-output-studio") is None,
       "slider drawn for a device without volume",
     )
     expect(
-      cs.frame_by_testid("slider-fill-input-podsmic") is None,
+      cs.frame_by_testid("slider-input-podsmic") is None,
       "slider drawn on a blocked row",
     )
+    // Verify hovering Fixed / Blocked rows causes zero layout shift on AppKit.
+    let fixed_f0 = cs.frame_by_testid("tag-fixed-output-studio")
+    let blocked_f0 = cs.frame_by_testid("tag-blocked-input-podsmic")
+    pop.send_ui(@ui.SetHover(Some((Output, "studio"))))
+    expect(
+      cs.frame_by_testid("tag-fixed-output-studio") == fixed_f0,
+      "Fixed tag shifted on hover",
+    )
+    pop.send_ui(@ui.SetHover(Some((Input, "podsmic"))))
+    expect(
+      cs.frame_by_testid("tag-blocked-input-podsmic") == blocked_f0,
+      "Blocked tag shifted on hover",
+    )
+    pop.send_ui(@ui.SetHover(None))
     if !cs.capture_window_png("\{shot_dir}/popover-normal.png") {
       @sys.eprintln("UI smoke failed: capture popover-normal.png")
       @sys.exit_process(1)

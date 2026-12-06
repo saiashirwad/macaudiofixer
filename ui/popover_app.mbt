@@ -27,9 +27,11 @@ pub fn popover_app(
           ctx
           .set(model)
           .run_one(
-            @UiNative.configure_next_layout_animation(
-              @UiNative.LayoutAnimationConfig::spring(duration_ms=280.0),
-            ),
+            @UiNative.configure_next_layout_animation({
+              duration_ms: 140.0,
+              easing: CubicBezier(0.2, 0.9, 0.25, 1.0),
+              animate_opacity: true,
+            }),
           )
         } else {
           ctx.set(model)
