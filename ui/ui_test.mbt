@@ -535,3 +535,42 @@ test "held output shows Back to auto pill and clicking it emits ClearHold" {
   root.flush()
   assert_eq(outs, [@ui.CoreEvent(ClearHold(channel=Output, now_ms=0L))])
 }
+
+///|
+test "footer surfaces forget and undo shortcuts" {
+  let (w, now) = sample_world()
+  // Take MacBook Pro Mic offline so it can be forgotten.
+  let (w1, _) = @core.step(
+    w,
+    HardwareSnapshot(
+      channel=Input,
+      devices=w.input.connected.filter(fn(d) { d.uid != "mbmic" }),
+      default_id=10U,
+      now_ms=now,
+      is_device_list_change=true,
+    ),
+  )
+  let hovering = {
+    ..@ui.PopoverModel::new(w1, now_ms=now),
+    hovered: Some((@core.Channel::Input, "mbmic")),
+  }
+  assert_eq(
+    @ui.footer_text(hovering),
+    "MacBook Pro Mic is offline · ⌫ to forget · drag to reorder",
+  )
+  let (w2, _) = @core.step(
+    w1,
+    ForgetDevice(channel=Input, uid="mbmic", now_ms=now + 1000L),
+  )
+  assert_eq(
+    @ui.footer_text(@ui.PopoverModel::new(w2, now_ms=now + 2000L)),
+    "Forgot MacBook Pro Mic · ⌘Z to undo",
+  )
+  // After the undo window the footer falls back to the latest takeover.
+  assert_eq(
+    @ui.footer_text(
+      @ui.PopoverModel::new(w2, now_ms=now + 1000L + @core.undo_ttl_ms + 1L),
+    ),
+    "Kept AirPods Pro from taking the mic at 9:34",
+  )
+}

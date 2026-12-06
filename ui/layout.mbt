@@ -19,9 +19,6 @@ pub let track_width : Double = 174.0
 pub let name_x : Double = 206.0
 
 ///|
-pub let rank_right_x : Double = 344.0
-
-///|
 pub let top_pad : Double = 8.0
 
 ///|

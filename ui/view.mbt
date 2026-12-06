@@ -17,7 +17,7 @@ pub fn footer_text(m : PopoverModel) -> String {
       return "Click to unblock \{name}"
     }
     if st.connected_by_uid(uid) is None {
-      return "\{name} is offline · drag to reorder, or down to block"
+      return "\{name} is offline · ⌫ to forget · drag to reorder"
     }
     let live = active_uid_for(st, st.ranked)
     if live == Some(uid) && st.hold_uid == Some(uid) {
@@ -27,6 +27,9 @@ pub fn footer_text(m : PopoverModel) -> String {
       return "\{name} is live · drag to reorder, or down to block"
     }
     return "Click to use \{name} now · drag to reorder"
+  }
+  if m.world.undo is Some(u) && u.expires_at_ms > m.now_ms {
+    return "\{u.label} · ⌘Z to undo"
   }
   if m.world.paused {
     return "Paused · right-click menu bar icon to resume"
@@ -105,19 +108,9 @@ fn drop_to_block_slot(
     y += 6.0
   }
 
-  if active {
-    kids.push(
-      placed_box(
-        14.0,
-        2.0,
-        92.0,
-        h - 4.0,
-        justify=Start,
-        extra_class="bg-[\{card_bg}] rounded-[4px]",
-        [ink_text("Drop to block", 11.0, text_hex, weight=Medium)],
-      ),
-    )
-  } else {
+  // While a row hovers the slot, the red outline alone says "drop here";
+  // text would sit under the dragged row and collide with it.
+  if !active {
     kids.push(
       placed_box(0.0, 0.0, w, h, justify=Center, [
         ink_text("Drop to block", 11.0, text_hex, weight=Medium),
@@ -404,31 +397,23 @@ fn device_row_node(
     ink_muted
   }
   kids.push(
-    placed_box(name_x, cy - 8.5, 128.0, 17.0, justify=Start, [
-      ink_text(
-        truncate_label(entry.name, 17),
-        13.0,
-        name_ink,
-        weight=if is_live { Medium } else { Regular },
-        testid="row-name-\{ch.key()}-\{entry.uid}",
-      ),
-    ]),
-  )
-
-  // Right-aligned muted rank number (ranked rows only).
-  if !visual_blocked {
-    kids.push(
-      placed_box(rank_right_x - 22.0, cy - 6.5, 22.0, 13.0, justify=End, [
-        mono_text(
-          "\{rank_idx + 1}",
-          9.0,
-          Tertiary,
-          weight=Medium,
-          testid="row-rank-\{ch.key()}-\{entry.uid}",
+    placed_box(
+      name_x,
+      cy - 8.5,
+      popover_width - name_x - 16.0,
+      17.0,
+      justify=Start,
+      [
+        ink_text(
+          truncate_label(entry.name, 22),
+          13.0,
+          name_ink,
+          weight=if is_live { Medium } else { Regular },
+          testid="row-name-\{ch.key()}-\{entry.uid}",
         ),
-      ]),
-    )
-  }
+      ],
+    ),
+  )
 
   let row_box = @UiNative.zstack(
     width=popover_width,
