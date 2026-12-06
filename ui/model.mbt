@@ -1,5 +1,6 @@
 ///|
-/// UI state, messages, and host outputs for the anchored Audio Priority Popover.
+/// UI state, messages, drag preview model, and host outputs for the redesigned
+/// single-card event-timeline popover.
 
 ///|
 #derive(Eq, Debug)
@@ -10,96 +11,174 @@ pub(all) enum Out {
 
 ///|
 #derive(Eq, Debug)
-pub(all) enum PopoverMsg {
-  SyncWorld(@core.World)
-  SelectChannel(@core.Channel)
-  MoveToTop(@core.Channel, String)
-  MoveUp(@core.Channel, String)
-  MoveDown(@core.Channel, String)
-  MoveToIndex(@core.Channel, String, Int32)
-  BlockDevice(@core.Channel, String)
-  UnblockDevice(@core.Channel, String)
-  ForgetDevice(@core.Channel, String)
-  HoldDevice(@core.Channel, String)
-  ClearHold(@core.Channel)
-  ToggleBlockedTray
-  TogglePaused
-  Undo
-  Quit
-  SetHover(String?)
-  SetSelectedIndex(Int32)
-  DragUpdate(uid~ : String?, drop_slot~ : Int32?)
+pub(all) enum RowZone {
+  Rank
+  Block
 }
 
 ///|
+#derive(Eq, Debug)
+pub(all) struct DragPreview {
+  channel : @core.Channel
+  uid : String
+  from_zone : RowZone
+  from_index : Int32
+  pointer_y : Double
+  target_zone : RowZone
+  target_index : Int32
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum PopoverMsg {
+  SyncWorld(@core.World, now_ms~ : Int64, tz_offset_min~ : Int32)
+  ClickRow(@core.Channel, String)
+  ClearHold(@core.Channel)
+  ForgetDevice(@core.Channel, String)
+  Undo
+  SetHover((@core.Channel, String)?)
+  DragMove(DragPreview)
+  DragEnd
+  DragCancel
+}
+
+///|
+#derive(Eq, Debug)
 pub(all) struct PopoverModel {
   world : @core.World
-  hovered_uid : String?
-  selected_index : Int32
-  drag_uid : String?
-  drag_drop_slot : Int32?
+  now_ms : Int64
+  tz_offset_min : Int32
+  hovered : (@core.Channel, String)?
+  drag : DragPreview?
 }
 
 ///|
-pub fn PopoverModel::new(world : @core.World) -> PopoverModel {
-  {
-    world,
-    hovered_uid: None,
-    selected_index: 0,
-    drag_uid: None,
-    drag_drop_slot: None,
+pub fn PopoverModel::new(
+  world : @core.World,
+  now_ms~ : Int64 = 0L,
+  tz_offset_min~ : Int32 = 0,
+) -> PopoverModel {
+  { world, now_ms, tz_offset_min, hovered: None, drag: None, }
+}
+
+///|
+fn same_entry_uids(
+  a : Array[@core.RankedEntry],
+  b : Array[@core.RankedEntry],
+) -> Bool {
+  if a.length() != b.length() {
+    return false
   }
+  for i in 0..<a.length() {
+    if a[i].uid != b[i].uid {
+      return false
+    }
+  }
+  true
 }
 
 ///|
+fn order_changed(a : @core.World, b : @core.World) -> Bool {
+  !same_entry_uids(a.input.ranked, b.input.ranked) ||
+  !same_entry_uids(a.input.blocked, b.input.blocked) ||
+  !same_entry_uids(a.output.ranked, b.output.ranked) ||
+  !same_entry_uids(a.output.blocked, b.output.blocked)
+}
+
+///|
+/// Pure UI state transition returning `(next_model, host_outputs, should_spring_layout)`.
 pub fn update_model(
   m : PopoverModel,
   msg : PopoverMsg,
-) -> (PopoverModel, Array[Out]) {
+) -> (PopoverModel, Array[Out], Bool) {
   match msg {
-    SyncWorld(w) => {
-      let max_idx = (w.active_state().ranked.length() - 1).max(0)
-      let sel = m.selected_index.max(0).min(max_idx)
-      ({ ..m, world: w, selected_index: sel, }, [])
+    SyncWorld(w, now_ms~, tz_offset_min~) => {
+      let was_initialized = m.world.input.initialized ||
+        m.world.output.initialized
+      let anim = was_initialized && order_changed(m.world, w)
+      ({ ..m, world: w, now_ms, tz_offset_min, }, [], anim)
     }
-    SelectChannel(ch) =>
-      (
-        { ..m, drag_uid: None, drag_drop_slot: None, selected_index: 0, },
-        [CoreEvent(SelectChannel(ch))],
-      )
-    MoveToTop(ch, uid) =>
-      (m, [CoreEvent(MoveToTop(channel=ch, uid~, now_ms=0L))])
-    MoveUp(ch, uid) => (m, [CoreEvent(MoveUp(channel=ch, uid~, now_ms=0L))])
-    MoveDown(ch, uid) => (m, [CoreEvent(MoveDown(channel=ch, uid~, now_ms=0L))])
-    MoveToIndex(ch, uid, index) =>
-      (
-        { ..m, drag_uid: None, drag_drop_slot: None, },
-        [CoreEvent(MoveToIndex(channel=ch, uid~, index~, now_ms=0L))],
-      )
-    BlockDevice(ch, uid) =>
-      (m, [CoreEvent(BlockDevice(channel=ch, uid~, now_ms=0L))])
-    UnblockDevice(ch, uid) =>
-      (m, [CoreEvent(UnblockDevice(channel=ch, uid~, now_ms=0L))])
-    ForgetDevice(ch, uid) =>
-      (m, [CoreEvent(ForgetDevice(channel=ch, uid~, now_ms=0L))])
-    HoldDevice(ch, uid) => (m, [CoreEvent(HoldDevice(channel=ch, uid~))])
-    ClearHold(ch) => (m, [CoreEvent(ClearHold(channel=ch))])
-    ToggleBlockedTray => (m, [CoreEvent(ToggleBlockedTray)])
-    TogglePaused => (m, [CoreEvent(TogglePaused)])
-    Undo => (m, [CoreEvent(Undo)])
-    Quit => (m, [QuitApp])
-    SetHover(uid) =>
-      if uid == m.hovered_uid {
-        (m, [])
-      } else {
-        ({ ..m, hovered_uid: uid, }, [])
+    ClickRow(ch, uid) => {
+      let st = m.world.channel(ch)
+      if st.is_uid_blocked(uid) {
+        return (
+          m,
+          [CoreEvent(UnblockDevice(channel=ch, uid~, now_ms=0L))],
+          true,
+        )
       }
-    SetSelectedIndex(idx) => {
-      let max_idx = (m.world.active_state().ranked.length() - 1).max(0)
-      let clamped = idx.max(0).min(max_idx)
-      ({ ..m, selected_index: clamped, }, [])
+      if st.connected_by_uid(uid) is None {
+        return (m, [], false)
+      }
+      if st.hold_uid == Some(uid) {
+        return (m, [CoreEvent(ClearHold(channel=ch, now_ms=0L))], false)
+      }
+      (m, [CoreEvent(HoldDevice(channel=ch, uid~, now_ms=0L))], false)
     }
-    DragUpdate(uid~, drop_slot~) =>
-      ({ ..m, drag_uid: uid, drag_drop_slot: drop_slot, }, [])
+    ClearHold(ch) => (m, [CoreEvent(ClearHold(channel=ch, now_ms=0L))], false)
+    ForgetDevice(ch, uid) =>
+      (m, [CoreEvent(ForgetDevice(channel=ch, uid~, now_ms=0L))], true)
+    Undo => (m, [CoreEvent(Undo(now_ms=0L))], true)
+    SetHover(h) =>
+      if h == m.hovered {
+        (m, [], false)
+      } else {
+        ({ ..m, hovered: h, }, [], false)
+      }
+    DragMove(preview) => {
+      let slot_changed = match m.drag {
+        Some(prev) =>
+          prev.channel != preview.channel ||
+          prev.uid != preview.uid ||
+          prev.target_zone != preview.target_zone ||
+          prev.target_index != preview.target_index
+        None => true
+      }
+      ({ ..m, drag: Some(preview), }, [], slot_changed)
+    }
+    DragEnd =>
+      match m.drag {
+        None => (m, [], false)
+        Some(d) => {
+          let outs : Array[Out] = []
+          match (d.from_zone, d.target_zone) {
+            (Rank, Rank) =>
+              if d.target_index != d.from_index {
+                outs.push(
+                  CoreEvent(
+                    MoveToIndex(
+                      channel=d.channel,
+                      uid=d.uid,
+                      index=d.target_index,
+                      now_ms=0L,
+                    ),
+                  ),
+                )
+              }
+            (Rank, Block) =>
+              outs.push(
+                CoreEvent(BlockDevice(channel=d.channel, uid=d.uid, now_ms=0L)),
+              )
+            (Block, Rank) =>
+              outs.push(
+                CoreEvent(
+                  UnblockToIndex(
+                    channel=d.channel,
+                    uid=d.uid,
+                    index=d.target_index,
+                    now_ms=0L,
+                  ),
+                ),
+              )
+            (Block, Block) => ()
+          }
+          ({ ..m, drag: None, }, outs, true)
+        }
+      }
+    DragCancel =>
+      match m.drag {
+        None => (m, [], false)
+        Some(_) => ({ ..m, drag: None, }, [], true)
+      }
   }
 }

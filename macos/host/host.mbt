@@ -6,6 +6,7 @@
 pub(open) trait Host {
   fn set_system_default(Self, @core.Channel, UInt32) -> Unit
   fn save_config(Self, String) -> Unit
+  fn save_history(Self, String) -> Unit
   fn set_launch_at_login(Self, Bool) -> Unit
   fn render(Self, @core.World) -> Unit
   fn quit(Self) -> Unit
@@ -14,6 +15,7 @@ pub(open) trait Host {
 ///|
 pub struct LiveHost {
   priv config_path : String
+  priv history_path : String
   priv app : @AppKit.NSApplication
   priv mut popover : Popover?
 }
@@ -23,7 +25,12 @@ pub fn LiveHost::new(
   app : @AppKit.NSApplication,
   config_path~ : String,
 ) -> LiveHost {
-  { config_path, app, popover: None, }
+  {
+    config_path,
+    history_path: history_path_for(config_path),
+    app,
+    popover: None,
+  }
 }
 
 ///|
@@ -63,6 +70,13 @@ pub impl Host for LiveHost with fn set_system_default(_self, ch, id) {
 pub impl Host for LiveHost with fn save_config(self, toml) {
   write_text_atomic(self.config_path, toml) catch {
     err => @sys.eprintln("macaudiofixer: failed to save config: \{err}")
+  }
+}
+
+///|
+pub impl Host for LiveHost with fn save_history(self, toml) {
+  write_text_atomic(self.history_path, toml) catch {
+    err => @sys.eprintln("macaudiofixer: failed to save history: \{err}")
   }
 }
 

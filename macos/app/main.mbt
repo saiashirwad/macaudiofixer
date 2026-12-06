@@ -30,7 +30,8 @@ fn main {
             DefaultOutputChanged =>
               ctrl.sync_hardware(@core.Output, is_device_list_change=false)
             TrayClick => ctrl.toggle_popover()
-            TrayOptionClick | TrayPause => ctrl.send(@core.TogglePaused)
+            TrayOptionClick | TrayPause =>
+              ctrl.send(@core.TogglePaused(now_ms=0L))
             TrayLogin =>
               ctrl.send(@core.SetLaunchAtLogin(!ctrl.world.launch_at_login))
             TrayQuit => app.terminate()
@@ -43,14 +44,19 @@ fn main {
   @sys.status_install()
   @sys.audio_install()
   ctrl.load_config()
+  ctrl.load_history()
   ctrl.send(@core.SyncLaunchAtLogin(@sys.login_is_enabled()))
   ctrl.sync_all_hardware(is_device_list_change=true)
 
   let timers = @host.Timers::new()
+  let tick_count : Ref[Int32] = { val: 0, }
   ignore(
     timers.every(1.0, fn(_t) {
+      tick_count.val += 1
       if ctrl.world.undo is Some(_) {
         ctrl.send(@core.Tick(now_ms=@sys.now_ms()))
+      } else if ctrl.world.popover_open && tick_count.val % 30 == 0 {
+        popover.render(ctrl.world)
       }
     }),
   )

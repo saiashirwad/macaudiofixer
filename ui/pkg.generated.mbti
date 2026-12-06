@@ -8,106 +8,190 @@ import {
 }
 
 // Values
-pub let banner_gap : Double
+pub fn active_uid_for(@core.ChannelState, Array[@core.RankedEntry]) -> String?
 
-pub let banner_height : Double
+pub let blocked_row_h : Double
 
-pub let blocked_header_height : Double
+pub fn compute_layout(@core.World, DragPreview?, committed? : Bool) -> CardLayout
 
-pub let blocked_row_gap : Double
+pub fn drag_target_at_y(@core.World, @core.Channel, RowZone, Double) -> (RowZone, Int32)
 
-pub let blocked_row_height : Double
+pub fn footer_text(PopoverModel) -> String
 
-pub fn drag_target_index(Int32, Int32, Int32) -> Int32?
+pub fn format_break_duration(Double) -> String
 
-pub fn drop_slot_at_y(@core.World, Double) -> Int32
+pub fn format_clock_time(Int64, Int64, tz_offset_min? : Int32) -> String
 
-pub let drop_slot_height : Double
+pub let name_x : Double
 
-pub let empty_ladder_height : Double
+pub fn next_fallback_uid(@core.ChannelState, Array[@core.RankedEntry], String?) -> String?
 
-pub let footer_height : Double
+pub fn popover_app(emit~ : (Out) -> Unit, animate? : Bool) -> @Ui.UiComp[Unit, PopoverModel, PopoverMsg, @Ui.NoEnv]
 
-pub fn has_status_banner(@core.World) -> Bool
-
-pub fn ladder_height(@core.World) -> Double
-
-pub fn ladder_top_y(@core.World) -> Double
-
-pub let outer_pad_bottom : Double
-
-pub let outer_pad_top : Double
-
-pub let outer_pad_x : Double
-
-pub fn popover_app(emit~ : (Out) -> Unit) -> @Ui.UiComp[Unit, PopoverModel, PopoverMsg, @Ui.NoEnv]
-
-pub fn popover_height(@core.World) -> Double
+pub fn popover_height(@core.World, drag? : DragPreview?) -> Double
 
 pub fn popover_view(PopoverModel) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv]
 
 pub let popover_width : Double
 
-pub let readout_gap : Double
+pub fn preview_lists(@core.World, @core.Channel, DragPreview?) -> (Array[@core.RankedEntry], Array[@core.RankedEntry])
 
-pub let readout_height : Double
+pub let ranked_row_h : Double
 
-pub let row_actions_zone_width : Double
+pub fn row_hit_at_y(@core.World, Double) -> RowHit?
 
-pub let row_height : Double
+pub let section_gap : Double
 
-pub fn row_index_at_y(@core.World, Double) -> Int32?
+pub let section_header_h : Double
 
-pub let row_stride : Double
+pub fn timeline_layout(Array[@core.RoutingEvent], Int64, Double, tz_offset_min? : Int32) -> TimelineLayout
 
-pub let section_header_gap : Double
+pub let top_pad : Double
 
-pub let section_header_height : Double
+pub let track_width : Double
 
-pub let selector_gap : Double
+pub let track_x0 : Double
 
-pub let selector_height : Double
+pub let track_x1 : Double
 
-pub fn update_model(PopoverModel, PopoverMsg) -> (PopoverModel, Array[Out])
+pub fn update_model(PopoverModel, PopoverMsg) -> (PopoverModel, Array[Out], Bool)
 
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct AttemptCluster {
+  channel : @core.Channel
+  device_uid : String
+  device_name : String
+  x : Double
+  time_ms : Int64
+  end_ms : Int64
+  count : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AxisBreak {
+  x : Double
+  label : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AxisLabel {
+  x : Double
+  text : String
+  anchor : LabelAnchor
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CardLayout {
+  input : SectionLayout
+  output : SectionLayout
+  axis_y : Double
+  foot_y : Double
+  height : Double
+}
+pub fn CardLayout::section(Self, @core.Channel) -> SectionLayout
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DragPreview {
+  channel : @core.Channel
+  uid : String
+  from_zone : RowZone
+  from_index : Int32
+  pointer_y : Double
+  target_zone : RowZone
+  target_index : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum LabelAnchor {
+  Start
+  Middle
+  End
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum Out {
   CoreEvent(@core.Event)
   QuitApp
 }
 
+#derive(Eq, @debug.Debug)
 pub(all) struct PopoverModel {
   world : @core.World
-  hovered_uid : String?
-  selected_index : Int32
-  drag_uid : String?
-  drag_drop_slot : Int32?
+  now_ms : Int64
+  tz_offset_min : Int32
+  hovered : (@core.Channel, String)?
+  drag : DragPreview?
 }
-pub fn PopoverModel::new(@core.World) -> Self
+pub fn PopoverModel::new(@core.World, now_ms? : Int64, tz_offset_min? : Int32) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum PopoverMsg {
-  SyncWorld(@core.World)
-  SelectChannel(@core.Channel)
-  MoveToTop(@core.Channel, String)
-  MoveUp(@core.Channel, String)
-  MoveDown(@core.Channel, String)
-  MoveToIndex(@core.Channel, String, Int32)
-  BlockDevice(@core.Channel, String)
-  UnblockDevice(@core.Channel, String)
-  ForgetDevice(@core.Channel, String)
-  HoldDevice(@core.Channel, String)
+  SyncWorld(@core.World, now_ms~ : Int64, tz_offset_min~ : Int32)
+  ClickRow(@core.Channel, String)
   ClearHold(@core.Channel)
-  ToggleBlockedTray
-  TogglePaused
+  ForgetDevice(@core.Channel, String)
   Undo
-  Quit
-  SetHover(String?)
-  SetSelectedIndex(Int32)
-  DragUpdate(uid~ : String?, drop_slot~ : Int32?)
+  SetHover((@core.Channel, String)?)
+  DragMove(DragPreview)
+  DragEnd
+  DragCancel
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RowHit {
+  channel : @core.Channel
+  uid : String
+  zone : RowZone
+  index : Int32
+  center_y : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RowZone {
+  Rank
+  Block
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SectionLayout {
+  head_y : Double
+  start_y : Double
+  ranked_ys : Array[Double]
+  rank_end_y : Double
+  blocked_ys : Array[Double]
+  drop_slot_y : Double?
+  end_y : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SegmentKind {
+  Connected
+  Live
+  Hold
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TimelineLayout {
+  ws_ms : Int64
+  steady : Bool
+  segments : Array[TrackSegment]
+  breaks : Array[AxisBreak]
+  labels : Array[AxisLabel]
+  attempt_clusters : Array[AttemptCluster]
+}
+pub fn TimelineLayout::attempts_for(Self, @core.Channel, String) -> Array[AttemptCluster]
+pub fn TimelineLayout::segments_for(Self, @core.Channel, String) -> Array[TrackSegment]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TrackSegment {
+  channel : @core.Channel
+  device_uid : String
+  x0 : Double
+  x1 : Double
+  kind : SegmentKind
 }
 
 // Type aliases

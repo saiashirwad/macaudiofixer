@@ -4,7 +4,8 @@
 ///|
 struct MockHost {
   defaults_set : Array[(@core.Channel, UInt32)]
-  saved : Array[String]
+  saved_configs : Array[String]
+  saved_histories : Array[String]
   login_changes : Array[Bool]
   mut renders : Int32
   mut quits : Int32
@@ -12,7 +13,14 @@ struct MockHost {
 
 ///|
 fn MockHost::new() -> MockHost {
-  { defaults_set: [], saved: [], login_changes: [], renders: 0, quits: 0, }
+  {
+    defaults_set: [],
+    saved_configs: [],
+    saved_histories: [],
+    login_changes: [],
+    renders: 0,
+    quits: 0,
+  }
 }
 
 ///|
@@ -22,7 +30,12 @@ impl @host.Host for MockHost with fn set_system_default(self, ch, id) {
 
 ///|
 impl @host.Host for MockHost with fn save_config(self, toml) {
-  self.saved.push(toml)
+  self.saved_configs.push(toml)
+}
+
+///|
+impl @host.Host for MockHost with fn save_history(self, toml) {
+  self.saved_histories.push(toml)
 }
 
 ///|
@@ -63,8 +76,10 @@ fn run_integration_smoke() -> Unit {
     }
   }
   let cfg_path = "\{tmp}/config.toml"
+  let hist_path = @host.history_path_for(cfg_path)
   let mock = MockHost::new()
   let ctrl = @host.AppController::new(config_path=cfg_path, host=mock)
+  let now = @sys.now_ms()
 
   ctrl.send(
     @core.HardwareSnapshot(
@@ -74,32 +89,59 @@ fn run_integration_smoke() -> Unit {
         { id: 20U, uid: "airpods", name: "AirPods Pro", transport: Bluetooth, },
       ],
       default_id=10U,
-      now_ms=1000L,
+      now_ms=now - 5000L,
       is_device_list_change=true,
     ),
   )
-  ctrl.send(@core.BlockDevice(channel=Input, uid="airpods", now_ms=2000L))
-  ctrl.send(@core.MoveToTop(channel=Input, uid="shure", now_ms=3000L))
+  ctrl.send(@core.BlockDevice(channel=Input, uid="airpods", now_ms=now - 4000L))
+  ctrl.send(
+    @core.HardwareSnapshot(
+      channel=Input,
+      devices=[
+        { id: 10U, uid: "shure", name: "Shure MV7", transport: Usb, },
+        { id: 20U, uid: "airpods", name: "AirPods Pro", transport: Bluetooth, },
+      ],
+      default_id=20U,
+      now_ms=now - 1000L,
+      is_device_list_change=false,
+    ),
+  )
 
-  // Simulate persisted config reload in a fresh controller.
-  guard mock.renders >= 3 && mock.quits == 0 && !mock.saved.is_empty() else {
+  guard mock.renders >= 3 &&
+    mock.quits == 0 &&
+    !mock.saved_configs.is_empty() &&
+    !mock.saved_histories.is_empty() else {
     @sys.eprintln(
-      "Integration smoke failed: config not persisted or renders missing",
+      "Integration smoke failed: config/history not persisted or renders missing",
     )
     @sys.exit_process(1)
   }
-  @host.write_text_atomic(cfg_path, mock.saved[mock.saved.length() - 1]) catch {
+  @host.write_text_atomic(
+    cfg_path,
+    mock.saved_configs[mock.saved_configs.length() - 1],
+  ) catch {
     err => {
       @sys.eprintln("Integration smoke failed writing config: \{err}")
       @sys.exit_process(1)
     }
   }
+  @host.write_text_atomic(
+    hist_path,
+    mock.saved_histories[mock.saved_histories.length() - 1],
+  ) catch {
+    err => {
+      @sys.eprintln("Integration smoke failed writing history: \{err}")
+      @sys.exit_process(1)
+    }
+  }
   let ctrl2 = @host.AppController::new(config_path=cfg_path, host=mock)
   ctrl2.load_config()
+  ctrl2.load_history()
   guard ctrl2.world.input.ranked.length() == 1 &&
     ctrl2.world.input.blocked.length() == 1 &&
-    ctrl2.world.input.blocked[0].uid == "airpods" else {
-    @sys.eprintln("Integration smoke failed: reloaded config mismatch")
+    ctrl2.world.input.blocked[0].uid == "airpods" &&
+    ctrl2.world.history.iter().any(fn(e) { e.kind == TakeoverBlocked }) else {
+    @sys.eprintln("Integration smoke failed: reloaded config/history mismatch")
     @sys.exit_process(1)
   }
   @host.rm_rf(tmp)
@@ -107,93 +149,309 @@ fn run_integration_smoke() -> Unit {
 }
 
 ///|
-fn demo_world_base() -> @core.World {
-  let w0 = @core.World::default()
-  let (w1, _) = @core.step(
-    w0,
-    HardwareSnapshot(
-      channel=Input,
-      devices=[
-        { id: 10U, uid: "shure", name: "Shure MV7", transport: Usb, },
-        {
-          id: 20U,
-          uid: "mac-mic",
-          name: "MacBook Pro Mic",
-          transport: BuiltIn,
-        },
-        { id: 25U, uid: "yeti", name: "Blue Yeti Nano", transport: Usb, },
-        {
-          id: 30U,
-          uid: "airpods-in",
-          name: "AirPods Pro",
-          transport: Bluetooth,
-        },
-      ],
-      default_id=10U,
-      now_ms=100L,
-      is_device_list_change=true,
-    ),
-  )
-  // Disconnect Yeti so we show an offline device cleanly.
-  let (w2, _) = @core.step(
-    w1,
-    HardwareSnapshot(
-      channel=Input,
-      devices=[
-        { id: 10U, uid: "shure", name: "Shure MV7", transport: Usb, },
-        {
-          id: 20U,
-          uid: "mac-mic",
-          name: "MacBook Pro Mic",
-          transport: BuiltIn,
-        },
-        {
-          id: 30U,
-          uid: "airpods-in",
-          name: "AirPods Pro",
-          transport: Bluetooth,
-        },
-      ],
-      default_id=10U,
-      now_ms=200L,
-      is_device_list_change=true,
-    ),
-  )
-  let (w3, _) = @core.step(
-    w2,
-    BlockDevice(channel=Input, uid="airpods-in", now_ms=300L),
-  )
-  let (w4, _) = @core.step(
-    w3,
-    HardwareSnapshot(
-      channel=Output,
-      devices=[
-        {
-          id: 40U,
-          uid: "airpods-out",
-          name: "AirPods Pro",
-          transport: Bluetooth,
-        },
-        { id: 50U, uid: "studio", name: "Studio Display", transport: Display, },
-        {
-          id: 60U,
-          uid: "mac-out",
-          name: "MacBook Pro Speakers",
-          transport: BuiltIn,
-        },
-      ],
-      default_id=40U,
-      now_ms=400L,
-      is_device_list_change=true,
-    ),
-  )
+/// UTC timestamp on Saturday (day=0) or Sunday (day=1) matching `events.html`
+/// (`2026-12-05` = Saturday, `2026-12-06` = Sunday).
+fn at_utc(day : Int32, hour : Int32, min : Int32, sec~ : Int32 = 0) -> Int64 {
+  let sat_day : Int64 = 20792L
+  let total_sec = (sat_day + day.to_int64()) * 86_400L +
+    hour.to_int64() * 3600L +
+    min.to_int64() * 60L +
+    sec.to_int64()
+  total_sec * 1000L
+}
+
+///|
+fn mk_ev(
+  time_ms : Int64,
+  channel : @core.Channel,
+  kind : @core.RoutingEventKind,
+  device_uid : String,
+  device_name : String,
+  in_live : String?,
+  in_hold : String?,
+  in_conn : Array[String],
+  out_live : String?,
+  out_hold : String?,
+  out_conn : Array[String],
+) -> @core.RoutingEvent {
   {
-    ..w4,
+    time_ms,
+    channel,
+    kind,
+    device_uid,
+    device_name,
+    input_snap: {
+      live_uid: in_live,
+      hold_uid: in_hold,
+      connected_uids: in_conn,
+    },
+    output_snap: {
+      live_uid: out_live,
+      hold_uid: out_hold,
+      connected_uids: out_conn,
+    },
+  }
+}
+
+///|
+fn demo_world_busy_morning() -> (@core.World, Int64) {
+  let shure : @core.ConnectedDevice = {
+    id: 10U,
+    uid: "shure",
+    name: "Shure MV7",
+    transport: Usb,
+  }
+  let mbmic : @core.ConnectedDevice = {
+    id: 20U,
+    uid: "mbmic",
+    name: "MacBook Pro Mic",
+    transport: BuiltIn,
+  }
+  let podsmic : @core.ConnectedDevice = {
+    id: 30U,
+    uid: "podsmic",
+    name: "AirPods Pro",
+    transport: Bluetooth,
+  }
+  let pods : @core.ConnectedDevice = {
+    id: 40U,
+    uid: "pods",
+    name: "AirPods Pro",
+    transport: Bluetooth,
+  }
+  let studio : @core.ConnectedDevice = {
+    id: 50U,
+    uid: "studio",
+    name: "Studio Display",
+    transport: Display,
+  }
+  let spk : @core.ConnectedDevice = {
+    id: 60U,
+    uid: "spk",
+    name: "MacBook Pro Speakers",
+    transport: BuiltIn,
+  }
+  let history : Array[@core.RoutingEvent] = [
+    mk_ev(
+      at_utc(1, 7, 12),
+      Input,
+      Switched,
+      "shure",
+      "Shure MV7",
+      Some("shure"),
+      None,
+      ["shure", "mbmic"],
+      Some("studio"),
+      None,
+      ["studio", "spk"],
+    ),
+    mk_ev(
+      at_utc(1, 9, 11),
+      Input,
+      Disconnected,
+      "shure",
+      "Shure MV7",
+      Some("mbmic"),
+      None,
+      ["mbmic"],
+      Some("studio"),
+      None,
+      ["studio", "spk"],
+    ),
+    mk_ev(
+      at_utc(1, 9, 18),
+      Input,
+      Connected,
+      "shure",
+      "Shure MV7",
+      Some("shure"),
+      None,
+      ["shure", "mbmic"],
+      Some("studio"),
+      None,
+      ["studio", "spk"],
+    ),
+    mk_ev(
+      at_utc(1, 9, 34),
+      Input,
+      TakeoverBlocked,
+      "podsmic",
+      "AirPods Pro",
+      Some("shure"),
+      None,
+      ["shure", "mbmic", "podsmic"],
+      Some("pods"),
+      None,
+      ["pods", "studio", "spk"],
+    ),
+    mk_ev(
+      at_utc(1, 9, 46),
+      Output,
+      HoldStarted,
+      "studio",
+      "Studio Display",
+      Some("shure"),
+      None,
+      ["shure", "mbmic", "podsmic"],
+      Some("studio"),
+      Some("studio"),
+      ["pods", "studio", "spk"],
+    ),
+    mk_ev(
+      at_utc(1, 9, 52),
+      Output,
+      HoldEnded,
+      "studio",
+      "Studio Display",
+      Some("shure"),
+      None,
+      ["shure", "mbmic", "podsmic"],
+      Some("pods"),
+      None,
+      ["pods", "studio", "spk"],
+    ),
+  ]
+  let world : @core.World = {
+    input: {
+      ranked: [
+        { uid: "shure", name: "Shure MV7", },
+        { uid: "mbmic", name: "MacBook Pro Mic", },
+        { uid: "yeti", name: "Blue Yeti Nano", },
+      ],
+      blocked: [{ uid: "podsmic", name: "AirPods Pro", }],
+      connected: [shure, mbmic, podsmic],
+      current_default_id: 10U,
+      hold_uid: None,
+      last_hardware_change_ms: at_utc(1, 9, 34),
+      initialized: true,
+    },
+    output: {
+      ranked: [
+        { uid: "pods", name: "AirPods Pro", },
+        { uid: "studio", name: "Studio Display", },
+        { uid: "spk", name: "MacBook Pro Speakers", },
+      ],
+      blocked: [{ uid: "lg", name: "LG UltraFine", }],
+      connected: [pods, studio, spk],
+      current_default_id: 40U,
+      hold_uid: None,
+      last_hardware_change_ms: at_utc(1, 9, 34),
+      initialized: true,
+    },
+    active_channel: Input,
+    paused: false,
     launch_at_login: true,
     popover_open: true,
+    blocked_expanded: false,
+    status_notice: "",
     undo: None,
-    status_notice: "Blocked hijack: AirPods Pro",
+    history,
   }
+  (world, at_utc(1, 10, 0))
+}
+
+///|
+fn demo_world_held_output() -> (@core.World, Int64) {
+  let (base, now) = demo_world_busy_morning()
+  let (held, _) = @core.step(
+    base,
+    HoldDevice(channel=Output, uid="studio", now_ms=at_utc(1, 9, 55)),
+  )
+  (held, now)
+}
+
+///|
+fn demo_world_drag_to_block() -> (@core.World, Int64, @ui.DragPreview) {
+  let (base, now) = demo_world_busy_morning()
+  // Remove Output's blocked device so the dashed "Drop to block" slot appears while dragging.
+  let clean_out : @core.World = {
+    ..base,
+    output: { ..base.output, blocked: [], },
+  }
+  let sec = @ui.compute_layout(clean_out, None, committed=true).output
+  let drag : @ui.DragPreview = {
+    channel: Output,
+    uid: "spk",
+    from_zone: Rank,
+    from_index: 2,
+    pointer_y: sec.rank_end_y + 13.0,
+    target_zone: Block,
+    target_index: 0,
+  }
+  (clean_out, now, drag)
+}
+
+///|
+fn demo_world_takeover_burst() -> (@core.World, Int64) {
+  let (base, now) = demo_world_busy_morning()
+  let burst_history : Array[@core.RoutingEvent] = [
+    mk_ev(
+      at_utc(1, 7, 12),
+      Input,
+      Switched,
+      "shure",
+      "Shure MV7",
+      Some("shure"),
+      None,
+      ["shure", "mbmic"],
+      Some("studio"),
+      None,
+      ["studio", "spk"],
+    ),
+    mk_ev(
+      at_utc(1, 9, 57, sec=0),
+      Input,
+      TakeoverBlocked,
+      "podsmic",
+      "AirPods Pro",
+      Some("shure"),
+      None,
+      ["shure", "mbmic", "podsmic"],
+      Some("pods"),
+      None,
+      ["pods", "studio", "spk"],
+    ),
+    mk_ev(
+      at_utc(1, 9, 57, sec=15),
+      Input,
+      TakeoverBlocked,
+      "podsmic",
+      "AirPods Pro",
+      Some("shure"),
+      None,
+      ["shure", "mbmic", "podsmic"],
+      Some("pods"),
+      None,
+      ["pods", "studio", "spk"],
+    ),
+    mk_ev(
+      at_utc(1, 9, 57, sec=30),
+      Input,
+      TakeoverBlocked,
+      "podsmic",
+      "AirPods Pro",
+      Some("shure"),
+      None,
+      ["shure", "mbmic", "podsmic"],
+      Some("pods"),
+      None,
+      ["pods", "studio", "spk"],
+    ),
+    mk_ev(
+      at_utc(1, 9, 57, sec=45),
+      Input,
+      TakeoverBlocked,
+      "podsmic",
+      "AirPods Pro",
+      Some("shure"),
+      None,
+      ["shure", "mbmic", "podsmic"],
+      Some("pods"),
+      None,
+      ["pods", "studio", "spk"],
+    ),
+  ]
+  ({ ..base, history: burst_history, }, now)
 }
 
 ///|
@@ -225,50 +483,49 @@ fn run_ui_smoke(app : @AppKit.NSApplication, args : Array[String]) -> Unit {
   let timers = @host.Timers::new()
 
   timers.after(0.15, fn() {
-    let base = demo_world_base()
-
-    // 1. Default Input view with live active mic, offline fallback, and collapsed Blocked tray
-    pop.render(base)
     let cs = pop.surface()
+
+    // 1. Normal state with a blocked takeover (Busy morning scenario)
+    let (w_normal, now_normal) = demo_world_busy_morning()
+    pop.render_at(w_normal, now_ms=now_normal, tz_offset_min=0)
     if cs.frame_by_testid("popover-root") is None {
       @sys.eprintln("UI smoke failed: popover-root missing")
       @sys.exit_process(1)
     }
-    if !cs.capture_window_png("\{shot_dir}/popover-input.png") {
-      @sys.eprintln("UI smoke failed: capture popover-input.png")
+    if !cs.capture_window_png("\{shot_dir}/popover-normal.png") {
+      @sys.eprintln("UI smoke failed: capture popover-normal.png")
       @sys.exit_process(1)
     }
 
-    // 2. Dragging in progress with drop-slot indicator + expanded Blocked tray
-    let w_expanded = { ..base, blocked_expanded: true, }
-    pop.render(w_expanded)
-    pop.send_ui(@ui.DragUpdate(uid=Some("mac-mic"), drop_slot=Some(0)))
-    if !cs.capture_window_png("\{shot_dir}/popover-dragging-blocked.png") {
-      @sys.eprintln("UI smoke failed: capture popover-dragging-blocked.png")
+    // 2. Held output (Studio Display held, Back to auto pill in Output header)
+    let (w_held, now_held) = demo_world_held_output()
+    pop.render_at(w_held, now_ms=now_held, tz_offset_min=0)
+    if cs.frame_by_testid("back-to-auto-output") is None {
+      @sys.eprintln("UI smoke failed: back-to-auto-output missing")
       @sys.exit_process(1)
     }
-    pop.send_ui(@ui.DragUpdate(uid=None, drop_slot=None))
-
-    // 3. Output tab with active Temporary Hold banner + Undo footer
-    let (w_out, _) = @core.step(base, SelectChannel(Output))
-    let (w_hold, _) = @core.step(
-      w_out,
-      HoldDevice(channel=Output, uid="studio"),
-    )
-    let w_undo : @core.World = {
-      ..w_hold,
-      undo: Some({
-        label: "Forgot FIFINE K690 Microphone",
-        channel: Input,
-        prev_ranked: w_hold.input.ranked,
-        prev_blocked: w_hold.input.blocked,
-        prev_hold: None,
-        expires_at_ms: 999999999L,
-      }),
+    if !cs.capture_window_png("\{shot_dir}/popover-held-output.png") {
+      @sys.eprintln("UI smoke failed: capture popover-held-output.png")
+      @sys.exit_process(1)
     }
-    pop.render(w_undo)
-    if !cs.capture_window_png("\{shot_dir}/popover-output-hold.png") {
-      @sys.eprintln("UI smoke failed: capture popover-output-hold.png")
+
+    // 3. Dragging-to-block (Output has no blocked rows, dashed "Drop to block" slot active)
+    let (w_drag, now_drag, drag) = demo_world_drag_to_block()
+    pop.render_at(w_drag, now_ms=now_drag, tz_offset_min=0, drag=Some(drag))
+    if cs.frame_by_testid("drop-to-block-output") is None {
+      @sys.eprintln("UI smoke failed: drop-to-block-output missing")
+      @sys.exit_process(1)
+    }
+    if !cs.capture_window_png("\{shot_dir}/popover-drag-block.png") {
+      @sys.eprintln("UI smoke failed: capture popover-drag-block.png")
+      @sys.exit_process(1)
+    }
+
+    // 4. Takeover burst (×4 merged cluster + 3h break)
+    let (w_burst, now_burst) = demo_world_takeover_burst()
+    pop.render_at(w_burst, now_ms=now_burst, tz_offset_min=0)
+    if !cs.capture_window_png("\{shot_dir}/popover-burst.png") {
+      @sys.eprintln("UI smoke failed: capture popover-burst.png")
       @sys.exit_process(1)
     }
 

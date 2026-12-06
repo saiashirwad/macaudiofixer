@@ -5,6 +5,7 @@
 pub struct AppController {
   mut world : @core.World
   priv config_path : String
+  priv history_path : String
   priv host : &Host
 }
 
@@ -13,7 +14,12 @@ pub fn AppController::new(
   config_path~ : String,
   host~ : &Host,
 ) -> AppController {
-  { world: @core.World::default(), config_path, host, }
+  {
+    world: @core.World::default(),
+    config_path,
+    history_path: history_path_for(config_path),
+    host,
+  }
 }
 
 ///|
@@ -21,6 +27,14 @@ pub fn AppController::load_config(self : AppController) -> Unit {
   if read_text_file(self.config_path) is Some(src) {
     let cfg = @core.parse_config(src)
     self.world = @core.apply_saved_config(self.world, cfg)
+  }
+}
+
+///|
+pub fn AppController::load_history(self : AppController) -> Unit {
+  if read_text_file(self.history_path) is Some(src) {
+    let events = @core.parse_history(src)
+    self.world = @core.apply_saved_history(self.world, events, @sys.now_ms())
   }
 }
 
@@ -36,8 +50,14 @@ fn stamp_now(ev : @core.Event, now_ms : Int64) -> @core.Event {
       BlockDevice(channel~, uid~, now_ms~)
     UnblockDevice(channel~, uid~, now_ms=0L) =>
       UnblockDevice(channel~, uid~, now_ms~)
+    UnblockToIndex(channel~, uid~, index~, now_ms=0L) =>
+      UnblockToIndex(channel~, uid~, index~, now_ms~)
     ForgetDevice(channel~, uid~, now_ms=0L) =>
       ForgetDevice(channel~, uid~, now_ms~)
+    HoldDevice(channel~, uid~, now_ms=0L) => HoldDevice(channel~, uid~, now_ms~)
+    ClearHold(channel~, now_ms=0L) => ClearHold(channel~, now_ms~)
+    TogglePaused(now_ms=0L) => TogglePaused(now_ms~)
+    Undo(now_ms=0L) => Undo(now_ms~)
     other => other
   }
 }
@@ -55,6 +75,8 @@ pub fn AppController::send(self : AppController, raw_ev : @core.Event) -> Unit {
         let cfg = @core.SavedConfig::from_world(self.world)
         self.host.save_config(@core.serialize_config(cfg))
       }
+      PersistHistory =>
+        self.host.save_history(@core.serialize_history(self.world.history))
       ApplyLaunchAtLogin(on) => self.host.set_launch_at_login(on)
     }
   }

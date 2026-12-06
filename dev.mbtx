@@ -102,7 +102,9 @@ async fn git_pin(dir : String, url : String, sha : String) -> Unit {
   }
   if out("git", ["-C", dir, "rev-parse", "HEAD"]) != sha {
     sh("git", ["-C", dir, "fetch", "--depth", "1", "origin", sha])
-    sh("git", ["-C", dir, "checkout", "-q", "--detach", sha])
+    // --force: fetch-vendor trims backends after pinning, so a re-pin
+    // must discard that trim before switching commits.
+    sh("git", ["-C", dir, "checkout", "-q", "--force", "--detach", sha])
   }
 }
 

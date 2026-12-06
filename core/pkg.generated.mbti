@@ -6,13 +6,29 @@ import {
 }
 
 // Values
+pub fn append_history(Array[RoutingEvent], Array[RoutingEvent], Int64) -> Array[RoutingEvent]
+
 pub fn apply_saved_config(World, SavedConfig) -> World
+
+pub fn apply_saved_history(World, Array[RoutingEvent], Int64) -> World
 
 pub let hijack_settle_ms : Int64
 
+pub let history_max_events : Int32
+
+pub let history_window_ms : Int64
+
+pub fn latest_takeover(Array[RoutingEvent], Int64) -> RoutingEvent?
+
 pub fn parse_config(String) -> SavedConfig
 
+pub fn parse_history(String) -> Array[RoutingEvent]
+
+pub fn prune_history(Array[RoutingEvent], Int64) -> Array[RoutingEvent]
+
 pub fn serialize_config(SavedConfig) -> String
+
+pub fn serialize_history(Array[RoutingEvent]) -> String
 
 pub fn step(World, Event) -> (World, Array[Effect])
 
@@ -31,6 +47,16 @@ pub fn Channel::key(Self) -> String
 pub fn Channel::label(Self) -> String
 pub fn Channel::other(Self) -> Self
 pub fn Channel::short_label(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ChannelSnapshot {
+  live_uid : String?
+  hold_uid : String?
+  connected_uids : Array[String]
+}
+pub fn ChannelSnapshot::empty() -> Self
+pub fn ChannelSnapshot::from_state(ChannelState) -> Self
+pub fn ChannelSnapshot::is_connected(Self, String) -> Bool
 
 #derive(Eq, @debug.Debug)
 pub(all) struct ChannelState {
@@ -65,6 +91,7 @@ pub(all) struct ConnectedDevice {
 pub(all) enum Effect {
   SetSystemDefault(channel~ : Channel, device_id~ : UInt32)
   PersistConfig
+  PersistHistory
   ApplyLaunchAtLogin(Bool)
 }
 
@@ -77,16 +104,17 @@ pub(all) enum Event {
   MoveToIndex(channel~ : Channel, uid~ : String, index~ : Int32, now_ms~ : Int64)
   BlockDevice(channel~ : Channel, uid~ : String, now_ms~ : Int64)
   UnblockDevice(channel~ : Channel, uid~ : String, now_ms~ : Int64)
+  UnblockToIndex(channel~ : Channel, uid~ : String, index~ : Int32, now_ms~ : Int64)
   ForgetDevice(channel~ : Channel, uid~ : String, now_ms~ : Int64)
-  HoldDevice(channel~ : Channel, uid~ : String)
-  ClearHold(channel~ : Channel)
+  HoldDevice(channel~ : Channel, uid~ : String, now_ms~ : Int64)
+  ClearHold(channel~ : Channel, now_ms~ : Int64)
   SelectChannel(Channel)
   ToggleBlockedTray
-  TogglePaused
+  TogglePaused(now_ms~ : Int64)
   SetLaunchAtLogin(Bool)
   SyncLaunchAtLogin(Bool)
   SetPopoverOpen(Bool)
-  Undo
+  Undo(now_ms~ : Int64)
   Tick(now_ms~ : Int64)
 }
 
@@ -95,6 +123,30 @@ pub(all) struct RankedEntry {
   uid : String
   name : String
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RoutingEvent {
+  time_ms : Int64
+  channel : Channel
+  kind : RoutingEventKind
+  device_uid : String
+  device_name : String
+  input_snap : ChannelSnapshot
+  output_snap : ChannelSnapshot
+}
+pub fn RoutingEvent::channel_snap(Self, Channel) -> ChannelSnapshot
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RoutingEventKind {
+  Switched
+  Connected
+  Disconnected
+  TakeoverBlocked
+  HoldStarted
+  HoldEnded
+}
+pub fn RoutingEventKind::from_key(StringView) -> Self?
+pub fn RoutingEventKind::key(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub(all) struct SavedConfig {
@@ -140,6 +192,7 @@ pub(all) struct World {
   blocked_expanded : Bool
   status_notice : String
   undo : UndoEntry?
+  history : Array[RoutingEvent]
 }
 pub fn World::active_state(Self) -> ChannelState
 pub fn World::channel(Self, Channel) -> ChannelState

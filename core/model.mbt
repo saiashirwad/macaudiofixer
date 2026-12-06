@@ -11,6 +11,14 @@ pub let hijack_settle_ms : Int64 = 2500L
 pub let undo_ttl_ms : Int64 = 6000L
 
 ///|
+/// Rolling history retention window (ms): 24 hours.
+pub let history_window_ms : Int64 = 86_400_000L
+
+///|
+/// Maximum number of routing events retained in memory and on disk.
+pub let history_max_events : Int32 = 200
+
+///|
 #derive(Eq, Debug)
 pub(all) enum Channel {
   Input
@@ -227,6 +235,111 @@ pub fn ChannelState::hold_device_name(self : ChannelState) -> String? {
 
 ///|
 #derive(Eq, Debug)
+pub(all) enum RoutingEventKind {
+  Switched
+  Connected
+  Disconnected
+  TakeoverBlocked
+  HoldStarted
+  HoldEnded
+}
+
+///|
+pub fn RoutingEventKind::key(self : RoutingEventKind) -> String {
+  match self {
+    Switched => "switched"
+    Connected => "connected"
+    Disconnected => "disconnected"
+    TakeoverBlocked => "takeover_blocked"
+    HoldStarted => "hold_started"
+    HoldEnded => "hold_ended"
+  }
+}
+
+///|
+pub fn RoutingEventKind::from_key(k : StringView) -> RoutingEventKind? {
+  match k {
+    "switched" => Some(Switched)
+    "connected" => Some(Connected)
+    "disconnected" => Some(Disconnected)
+    "takeover_blocked" => Some(TakeoverBlocked)
+    "hold_started" => Some(HoldStarted)
+    "hold_ended" => Some(HoldEnded)
+    _ => None
+  }
+}
+
+///|
+/// Post-transition channel snapshot recorded with each `RoutingEvent` so the
+/// timeline view can derive connected hairlines and live/held bars purely.
+#derive(Eq, Debug)
+pub(all) struct ChannelSnapshot {
+  live_uid : String?
+  hold_uid : String?
+  connected_uids : Array[String]
+}
+
+///|
+pub fn ChannelSnapshot::empty() -> ChannelSnapshot {
+  { live_uid: None, hold_uid: None, connected_uids: [], }
+}
+
+///|
+pub fn ChannelSnapshot::from_state(st : ChannelState) -> ChannelSnapshot {
+  let live_uid = match st.active_device() {
+    Some(d) => Some(d.uid)
+    None => None
+  }
+  let hold_uid = match st.hold_uid {
+    Some(h) if st.connected_by_uid(h) is Some(_) => Some(h)
+    _ => None
+  }
+  let connected_uids : Array[String] = []
+  for d in st.connected {
+    connected_uids.push(d.uid)
+  }
+  { live_uid, hold_uid, connected_uids, }
+}
+
+///|
+pub fn ChannelSnapshot::is_connected(
+  self : ChannelSnapshot,
+  uid : String,
+) -> Bool {
+  for u in self.connected_uids {
+    if u == uid {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// A single pure routing history event emitted by `step`.
+#derive(Eq, Debug)
+pub(all) struct RoutingEvent {
+  time_ms : Int64
+  channel : Channel
+  kind : RoutingEventKind
+  device_uid : String
+  device_name : String
+  input_snap : ChannelSnapshot
+  output_snap : ChannelSnapshot
+}
+
+///|
+pub fn RoutingEvent::channel_snap(
+  self : RoutingEvent,
+  ch : Channel,
+) -> ChannelSnapshot {
+  match ch {
+    Input => self.input_snap
+    Output => self.output_snap
+  }
+}
+
+///|
+#derive(Eq, Debug)
 pub(all) struct UndoEntry {
   label : String
   channel : Channel
@@ -248,6 +361,7 @@ pub(all) struct World {
   blocked_expanded : Bool
   status_notice : String
   undo : UndoEntry?
+  history : Array[RoutingEvent]
 }
 
 ///|
@@ -262,6 +376,7 @@ pub fn World::default() -> World {
     blocked_expanded: false,
     status_notice: "",
     undo: None,
+    history: [],
   }
 }
 
@@ -316,16 +431,22 @@ pub(all) enum Event {
   )
   BlockDevice(channel~ : Channel, uid~ : String, now_ms~ : Int64)
   UnblockDevice(channel~ : Channel, uid~ : String, now_ms~ : Int64)
+  UnblockToIndex(
+    channel~ : Channel,
+    uid~ : String,
+    index~ : Int32,
+    now_ms~ : Int64,
+  )
   ForgetDevice(channel~ : Channel, uid~ : String, now_ms~ : Int64)
-  HoldDevice(channel~ : Channel, uid~ : String)
-  ClearHold(channel~ : Channel)
+  HoldDevice(channel~ : Channel, uid~ : String, now_ms~ : Int64)
+  ClearHold(channel~ : Channel, now_ms~ : Int64)
   SelectChannel(Channel)
   ToggleBlockedTray
-  TogglePaused
+  TogglePaused(now_ms~ : Int64)
   SetLaunchAtLogin(Bool)
   SyncLaunchAtLogin(Bool)
   SetPopoverOpen(Bool)
-  Undo
+  Undo(now_ms~ : Int64)
   Tick(now_ms~ : Int64)
 }
 
@@ -334,5 +455,6 @@ pub(all) enum Event {
 pub(all) enum Effect {
   SetSystemDefault(channel~ : Channel, device_id~ : UInt32)
   PersistConfig
+  PersistHistory
   ApplyLaunchAtLogin(Bool)
 }

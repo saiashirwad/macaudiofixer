@@ -33,7 +33,7 @@ test "first launch preserves current macOS default at #1" {
   assert_eq(w1.input.ranked.length(), 2)
   assert_eq(w1.input.ranked[0].uid, "shure")
   assert_eq(w1.input.ranked[1].uid, "mac-mic")
-  assert_eq(eff, [PersistConfig])
+  assert_eq(eff, [PersistConfig, PersistHistory])
 }
 
 ///|
@@ -68,6 +68,7 @@ test "bluetooth mic hijack during settle window snaps back to #1" {
   assert_eq(eff2, [
     PersistConfig,
     SetSystemDefault(channel=Input, device_id=10U),
+    PersistHistory,
   ])
 
   let (w3, eff3) = @core.step(
@@ -81,7 +82,10 @@ test "bluetooth mic hijack during settle window snaps back to #1" {
     ),
   )
   assert_eq(w3.input.current_default_id, 10U)
-  assert_eq(eff3, [SetSystemDefault(channel=Input, device_id=10U)])
+  assert_eq(eff3, [
+    SetSystemDefault(channel=Input, device_id=10U),
+    PersistHistory,
+  ])
 }
 
 ///|
@@ -111,7 +115,7 @@ test "quiet external switch after settle window adopts Temporary Hold instead of
       is_device_list_change=false,
     ),
   )
-  assert_eq(eff2, [])
+  assert_eq(eff2, [PersistHistory])
   assert_eq(w2.input.hold_uid, Some("mac-mic"))
   assert_eq(w2.input.ranked[0].uid, "shure")
 
@@ -126,7 +130,7 @@ test "quiet external switch after settle window adopts Temporary Hold instead of
     ),
   )
   assert_eq(w3.input.hold_uid, None)
-  assert_eq(eff3, [])
+  assert_eq(eff3, [PersistHistory])
 }
 
 ///|
@@ -166,7 +170,10 @@ test "blocked device is quarantined out of ladder and always rejected even after
     ),
   )
   assert_eq(w3.input.current_default_id, 10U)
-  assert_eq(eff3, [SetSystemDefault(channel=Input, device_id=10U)])
+  assert_eq(eff3, [
+    SetSystemDefault(channel=Input, device_id=10U),
+    PersistHistory,
+  ])
 
   let (w4, _) = @core.step(
     w3,
@@ -206,6 +213,7 @@ test "move up, move down, move to top, drag to index, and undo" {
   assert_eq(eff3, [
     PersistConfig,
     SetSystemDefault(channel=Output, device_id=2U),
+    PersistHistory,
   ])
 
   let (w4, eff4) = @core.step(
@@ -216,13 +224,15 @@ test "move up, move down, move to top, drag to index, and undo" {
   assert_eq(eff4, [
     PersistConfig,
     SetSystemDefault(channel=Output, device_id=1U),
+    PersistHistory,
   ])
 
-  let (w5, eff5) = @core.step(w4, Undo)
+  let (w5, eff5) = @core.step(w4, Undo(now_ms=500L))
   assert_eq(w5.output.ranked.map(fn(e) { e.uid }), ["b", "a", "c"])
   assert_eq(eff5, [
     PersistConfig,
     SetSystemDefault(channel=Output, device_id=2U),
+    PersistHistory,
   ])
   assert_eq(w5.undo, None)
 }
@@ -265,7 +275,7 @@ test "forget removes offline device only and supports undo" {
   assert_eq(w3.output.ranked.length(), 1)
   assert_true(w3.undo is Some(_))
 
-  let (w4, _) = @core.step(w3, Undo)
+  let (w4, _) = @core.step(w3, Undo(now_ms=500L))
   assert_eq(w4.output.ranked.length(), 2)
   assert_eq(w4.output.ranked[1].uid, "b")
 }
@@ -306,4 +316,170 @@ test "config TOML round-trip preserves ranked, blocked, escaping, and paused" {
   let text = @core.serialize_config(cfg)
   let parsed = @core.parse_config(text)
   assert_eq(parsed, cfg)
+}
+
+///|
+test "step emits RoutingEvent for connected, disconnected, switched, takeover_blocked, hold_started, hold_ended" {
+  let w0 = @core.World::default()
+  let shure = dev(10U, "shure", "Shure MV7", transport=Usb)
+  let mic = dev(20U, "mac-mic", "MacBook Pro Mic", transport=BuiltIn)
+  let pods = dev(30U, "airpods", "AirPods Pro", transport=Bluetooth)
+
+  let (w1, _) = @core.step(
+    w0,
+    HardwareSnapshot(
+      channel=Input,
+      devices=[shure, mic],
+      default_id=10U,
+      now_ms=1_000_000L,
+      is_device_list_change=true,
+    ),
+  )
+  assert_eq(w1.history.length(), 1)
+  assert_eq(w1.history[0].kind, Switched)
+  assert_eq(w1.history[0].device_uid, "shure")
+  assert_eq(w1.history[0].input_snap.live_uid, Some("shure"))
+
+  // Unplug shure -> Disconnected(shure) + Switched(mac-mic)
+  let (w2, _) = @core.step(
+    w1,
+    HardwareSnapshot(
+      channel=Input,
+      devices=[mic],
+      default_id=20U,
+      now_ms=1_060_000L,
+      is_device_list_change=true,
+    ),
+  )
+  assert_true(
+    w2.history
+    .iter()
+    .any(fn(e) {
+      e.time_ms == 1_060_000L &&
+      e.kind == Disconnected &&
+      e.device_uid == "shure"
+    }),
+  )
+  assert_true(
+    w2.history
+    .iter()
+    .any(fn(e) {
+      e.time_ms == 1_060_000L &&
+      e.kind == Switched &&
+      e.device_uid == "mac-mic" &&
+      e.input_snap.live_uid == Some("mac-mic")
+    }),
+  )
+
+  // Reconnect shure + airpods hijack -> Connected + TakeoverBlocked(airpods)
+  let (w3, _) = @core.step(
+    w2,
+    HardwareSnapshot(
+      channel=Input,
+      devices=[shure, mic, pods],
+      default_id=30U,
+      now_ms=1_120_000L,
+      is_device_list_change=true,
+    ),
+  )
+  assert_true(
+    w3.history
+    .iter()
+    .any(fn(e) {
+      e.time_ms == 1_120_000L && e.kind == Connected && e.device_uid == "shure"
+    }),
+  )
+  assert_true(
+    w3.history
+    .iter()
+    .any(fn(e) {
+      e.time_ms == 1_120_000L &&
+      e.kind == TakeoverBlocked &&
+      e.device_uid == "airpods" &&
+      e.input_snap.live_uid == Some("shure")
+    }),
+  )
+
+  // Hold mac-mic -> HoldStarted, ClearHold -> HoldEnded
+  let (w4, eff4) = @core.step(
+    w3,
+    HoldDevice(channel=Input, uid="mac-mic", now_ms=1_180_000L),
+  )
+  assert_true(eff4.contains(PersistHistory))
+  let h_start = w4.history[w4.history.length() - 1]
+  assert_eq(h_start.kind, HoldStarted)
+  assert_eq(h_start.device_uid, "mac-mic")
+  assert_eq(h_start.input_snap.hold_uid, Some("mac-mic"))
+  assert_eq(h_start.input_snap.live_uid, Some("mac-mic"))
+
+  let (w5, eff5) = @core.step(w4, ClearHold(channel=Input, now_ms=1_240_000L))
+  assert_true(eff5.contains(PersistHistory))
+  let h_end = w5.history[w5.history.length() - 1]
+  assert_eq(h_end.kind, HoldEnded)
+  assert_eq(h_end.device_uid, "mac-mic")
+  assert_eq(h_end.input_snap.hold_uid, None)
+  assert_eq(h_end.input_snap.live_uid, Some("shure"))
+}
+
+///|
+test "prune_history keeps 24h window plus one baseline anchor and caps at 200" {
+  let snap : @core.ChannelSnapshot = {
+    live_uid: Some("shure"),
+    hold_uid: None,
+    connected_uids: ["shure"],
+  }
+  let mk = fn(t : Int64) -> @core.RoutingEvent {
+    {
+      time_ms: t,
+      channel: Input,
+      kind: Switched,
+      device_uid: "shure",
+      device_name: "Shure MV7",
+      input_snap: snap,
+      output_snap: @core.ChannelSnapshot::empty(),
+    }
+  }
+  let now = 200_000_000L
+  let old1 = mk(now - @core.history_window_ms - 7_200_000L)
+  let old2 = mk(now - @core.history_window_ms - 3_600_000L)
+  let recent = mk(now - 60_000L)
+  let pruned = @core.prune_history([old1, old2, recent], now)
+  // Keeps only the latest pre-24h baseline (old2) plus recent.
+  assert_eq(pruned, [old2, recent])
+
+  // Cap at history_max_events (200) keeping the newest events.
+  let many : Array[@core.RoutingEvent] = []
+  for i in 0..<250 {
+    many.push(mk(now - 1_000_000L + i.to_int64() * 1000L))
+  }
+  let capped = @core.prune_history(many, now)
+  assert_eq(capped.length(), @core.history_max_events)
+  assert_eq(capped[0].time_ms, many[50].time_ms)
+  assert_eq(capped[capped.length() - 1].time_ms, many[249].time_ms)
+}
+
+///|
+test "history TOML round-trip preserves events, snapshots, and escaped strings" {
+  let events : Array[@core.RoutingEvent] = [
+    {
+      time_ms: 1765000000000L,
+      channel: Input,
+      kind: TakeoverBlocked,
+      device_uid: "bt:\"pods\"",
+      device_name: "AirPods\\Pro",
+      input_snap: {
+        live_uid: Some("usb:shure"),
+        hold_uid: None,
+        connected_uids: ["usb:shure", "bt:\"pods\""],
+      },
+      output_snap: {
+        live_uid: Some("disp:studio"),
+        hold_uid: Some("disp:studio"),
+        connected_uids: ["disp:studio", "builtin:spk"],
+      },
+    },
+  ]
+  let text = @core.serialize_history(events)
+  let parsed = @core.parse_history(text)
+  assert_eq(parsed, events)
 }

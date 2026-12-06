@@ -31,6 +31,80 @@ fn find_uid_index(xs : Array[RankedEntry], uid : String) -> Int32? {
 }
 
 ///|
+fn same_uid_set(a : Array[String], b : Array[String]) -> Bool {
+  if a.length() != b.length() {
+    return false
+  }
+  for u in a {
+    let mut found = false
+    for v in b {
+      if v == u {
+        found = true
+        break
+      }
+    }
+    if !found {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn same_channel_snapshot(a : ChannelSnapshot, b : ChannelSnapshot) -> Bool {
+  a.live_uid == b.live_uid &&
+  a.hold_uid == b.hold_uid &&
+  same_uid_set(a.connected_uids, b.connected_uids)
+}
+
+///|
+fn device_name_for(st : ChannelState, uid : String) -> String {
+  if st.connected_by_uid(uid) is Some(d) {
+    return d.name
+  }
+  for r in st.ranked {
+    if r.uid == uid {
+      return r.name
+    }
+  }
+  for b in st.blocked {
+    if b.uid == uid {
+      return b.name
+    }
+  }
+  uid
+}
+
+///|
+fn record_events(
+  world : World,
+  pending : Array[(Channel, RoutingEventKind, String, String)],
+  now_ms : Int64,
+  effects : Array[Effect],
+) -> World {
+  if pending.is_empty() {
+    return world
+  }
+  let in_snap = ChannelSnapshot::from_state(world.input)
+  let out_snap = ChannelSnapshot::from_state(world.output)
+  let built : Array[RoutingEvent] = []
+  for item in pending {
+    let (channel, kind, device_uid, device_name) = item
+    built.push({
+      time_ms: now_ms,
+      channel,
+      kind,
+      device_uid,
+      device_name,
+      input_snap: in_snap,
+      output_snap: out_snap,
+    })
+  }
+  effects.push(PersistHistory)
+  { ..world, history: append_history(world.history, built, now_ms), }
+}
+
+///|
 fn same_connected_uids(
   a : Array[ConnectedDevice],
   b : Array[ConnectedDevice],
@@ -184,11 +258,12 @@ fn move_entry(
 ) -> (World, Array[Effect]) {
   let st = world.channel(ch)
   guard find_uid_index(st.ranked, uid) is Some(idx) else { return (world, []) }
+  let prev_live = st.active_device().map(fn(d) { d.uid })
   let len = st.ranked.length()
   let clamped = target_index.max(0).min(len - 1)
   guard clamped != idx else {
     // Even if already at target_index == 0, promoting to #1 clears any active hold.
-    if target_index == 0 && st.hold_uid is Some(_) {
+    if target_index == 0 && st.hold_uid is Some(h) {
       let effects : Array[Effect] = [PersistConfig]
       let next_st = { ..st, hold_uid: None, }
       let w = enforce_channel_now(
@@ -196,7 +271,10 @@ fn move_entry(
         ch,
         effects,
       )
-      return (w, effects)
+      let pending : Array[(Channel, RoutingEventKind, String, String)] = [
+        (ch, HoldEnded, h, device_name_for(st, h)),
+      ]
+      return (record_events(w, pending, now_ms, effects), effects)
     }
     return (world, [])
   }
@@ -216,7 +294,15 @@ fn move_entry(
     ch,
     effects,
   )
-  (w, effects)
+  let pending : Array[(Channel, RoutingEventKind, String, String)] = []
+  if st.hold_uid is Some(h) {
+    pending.push((ch, HoldEnded, h, device_name_for(st, h)))
+  }
+  let final_st = w.channel(ch)
+  if final_st.active_device() is Some(nl) && Some(nl.uid) != prev_live {
+    pending.push((ch, Switched, nl.uid, nl.name))
+  }
+  (record_events(w, pending, now_ms, effects), effects)
 }
 
 ///|
@@ -231,6 +317,12 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
     ) => {
       let st = world.channel(channel)
       let prev_default_id = st.current_default_id
+      let prev_live = if st.initialized {
+        st.active_device().map(fn(d) { d.uid })
+      } else {
+        None
+      }
+      let prev_hold = st.hold_uid
       let topology_changed = is_device_list_change ||
         !same_connected_uids(st.connected, devices)
       let last_hw = if topology_changed {
@@ -244,6 +336,7 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
       let mut next_hold = st.hold_uid
       let mut notice = world.status_notice
       let effects : Array[Effect] = []
+      let pending : Array[(Channel, RoutingEventKind, String, String)] = []
       if list_changed {
         effects.push(PersistConfig)
       }
@@ -259,18 +352,63 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
         initialized: true,
       }
 
+      if st.initialized {
+        for d in devices {
+          if st.connected_by_uid(d.uid) is None {
+            pending.push((channel, Connected, d.uid, d.name))
+          }
+        }
+        for d in st.connected {
+          if next_st.connected_by_uid(d.uid) is None {
+            pending.push((channel, Disconnected, d.uid, d.name))
+          }
+        }
+      }
+
       // Auto-clear Temporary Hold if the held device disconnected.
+      let mut hold_event_emitted = false
       if next_hold is Some(h) && next_st.connected_by_uid(h) is None {
         next_hold = None
         next_st = { ..next_st, hold_uid: None, }
         notice = "Held \{channel.short_label().to_lower()} disconnected"
+        pending.push((channel, HoldEnded, h, device_name_for(st, h)))
+        hold_event_emitted = true
+      }
+
+      fn finish_hw(
+        final_st : ChannelState,
+        final_notice : String,
+      ) -> (World, Array[Effect]) {
+        let new_live = final_st.active_device()
+        if st.initialized {
+          if !hold_event_emitted &&
+            new_live is Some(nl) &&
+            Some(nl.uid) != prev_live {
+            pending.push((channel, Switched, nl.uid, nl.name))
+          }
+        } else {
+          let cur_snap = ChannelSnapshot::from_state(final_st)
+          let matches_last = if world.history.is_empty() {
+            false
+          } else {
+            same_channel_snapshot(
+              world.history[world.history.length() - 1].channel_snap(channel),
+              cur_snap,
+            )
+          }
+          if !matches_last && new_live is Some(nl) {
+            pending.push((channel, Switched, nl.uid, nl.name))
+          }
+        }
+        let next_w = {
+          ..world.with_channel(channel, final_st),
+          status_notice: final_notice,
+        }
+        (record_events(next_w, pending, now_ms, effects), effects)
       }
 
       if world.paused {
-        return (
-          { ..world.with_channel(channel, next_st), status_notice: notice, },
-          effects,
-        )
+        return finish_hw(next_st, notice)
       }
 
       let best_opt = next_st.best_connected()
@@ -283,10 +421,7 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
         None =>
           // Every connected device is blocked (or zero devices connected):
           // leave macOS's current device alone.
-          (
-            { ..world.with_channel(channel, next_st), status_notice: notice, },
-            effects,
-          )
+          finish_hw(next_st, notice)
         Some(best) => {
           // If macOS switched to a blocked device, ALWAYS snap back immediately.
           let current_is_blocked = match current_dev_opt {
@@ -307,11 +442,11 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
               effects.push(SetSystemDefault(channel~, device_id=target.id))
               next_st = { ..next_st, current_default_id: target.id, }
               notice = "Blocked hijack: \{hijacker}"
+              if current_dev_opt is Some(cur) {
+                pending.push((channel, TakeoverBlocked, cur.uid, cur.name))
+              }
             }
-            return (
-              { ..world.with_channel(channel, next_st), status_notice: notice, },
-              effects,
-            )
+            return finish_hw(next_st, notice)
           }
 
           if within_settle {
@@ -326,12 +461,10 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
               next_st = { ..next_st, current_default_id: target.id, }
               if current_dev_opt is Some(cur) && cur.uid != target.uid {
                 notice = "Kept #1 over \{cur.name}"
+                pending.push((channel, TakeoverBlocked, cur.uid, cur.name))
               }
             }
-            return (
-              { ..world.with_channel(channel, next_st), status_notice: notice, },
-              effects,
-            )
+            return finish_hw(next_st, notice)
           }
 
           // Outside hardware settle window: if macOS default changed quietly
@@ -339,19 +472,25 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
           // as a Temporary Hold instead of fighting the user.
           if default_id != prev_default_id && current_dev_opt is Some(cur) {
             if cur.uid == best.uid {
-              if next_st.hold_uid is Some(_) {
+              if next_st.hold_uid is Some(h) {
                 next_st = { ..next_st, hold_uid: None, }
                 notice = ""
+                pending.push((channel, HoldEnded, h, device_name_for(st, h)))
+                hold_event_emitted = true
               }
             } else {
+              if prev_hold is Some(h) && h != cur.uid {
+                pending.push((channel, HoldEnded, h, device_name_for(st, h)))
+              }
               next_st = { ..next_st, hold_uid: Some(cur.uid), }
               notice = "Switched outside app"
+              if prev_hold != Some(cur.uid) {
+                pending.push((channel, HoldStarted, cur.uid, cur.name))
+                hold_event_emitted = true
+              }
             }
           }
-          (
-            { ..world.with_channel(channel, next_st), status_notice: notice, },
-            effects,
-          )
+          finish_hw(next_st, notice)
         }
       }
     }
@@ -379,12 +518,14 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
       guard find_uid_index(st.ranked, uid) is Some(idx) else {
         return (world, [])
       }
+      let prev_live = st.active_device().map(fn(d) { d.uid })
       let next_ranked = clone_entries(st.ranked)
       let item = next_ranked.remove(idx)
       let next_blocked = clone_entries(st.blocked)
       if !contains_uid(next_blocked, item.uid) {
         next_blocked.push(item)
       }
+      let cleared_hold = st.hold_uid == Some(uid)
       let next_hold = match st.hold_uid {
         Some(h) if h == uid => None
         other => other
@@ -402,13 +543,22 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
         channel,
         effects,
       )
-      (w, effects)
+      let pending : Array[(Channel, RoutingEventKind, String, String)] = []
+      if cleared_hold {
+        pending.push((channel, HoldEnded, uid, item.name))
+      }
+      let final_st = w.channel(channel)
+      if final_st.active_device() is Some(nl) && Some(nl.uid) != prev_live {
+        pending.push((channel, Switched, nl.uid, nl.name))
+      }
+      (record_events(w, pending, now_ms, effects), effects)
     }
     UnblockDevice(channel~, uid~, now_ms~) => {
       let st = world.channel(channel)
       guard find_uid_index(st.blocked, uid) is Some(idx) else {
         return (world, [])
       }
+      let prev_live = st.active_device().map(fn(d) { d.uid })
       let next_blocked = clone_entries(st.blocked)
       let item = next_blocked.remove(idx)
       let next_ranked = clone_entries(st.ranked)
@@ -428,7 +578,53 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
         channel,
         effects,
       )
-      (w, effects)
+      let pending : Array[(Channel, RoutingEventKind, String, String)] = []
+      let final_st = w.channel(channel)
+      if final_st.active_device() is Some(nl) && Some(nl.uid) != prev_live {
+        pending.push((channel, Switched, nl.uid, nl.name))
+      }
+      (record_events(w, pending, now_ms, effects), effects)
+    }
+    UnblockToIndex(channel~, uid~, index~, now_ms~) => {
+      let st = world.channel(channel)
+      guard find_uid_index(st.blocked, uid) is Some(idx) else {
+        return (world, [])
+      }
+      let prev_live = st.active_device().map(fn(d) { d.uid })
+      let next_blocked = clone_entries(st.blocked)
+      let item = next_blocked.remove(idx)
+      let next_ranked = clone_entries(st.ranked)
+      if !contains_uid(next_ranked, item.uid) {
+        let clamped = index.max(0).min(next_ranked.length())
+        next_ranked.insert(clamped, item)
+      }
+      let undo = Some(make_undo("Unblocked \{item.name}", channel, st, now_ms))
+      let next_st = {
+        ..st,
+        ranked: next_ranked,
+        blocked: next_blocked,
+        hold_uid: None,
+      }
+      let effects : Array[Effect] = [PersistConfig]
+      let w = enforce_channel_now(
+        {
+          ..world.with_channel(channel, next_st),
+          blocked_expanded: !next_blocked.is_empty() && world.blocked_expanded,
+          status_notice: "",
+          undo,
+        },
+        channel,
+        effects,
+      )
+      let pending : Array[(Channel, RoutingEventKind, String, String)] = []
+      if st.hold_uid is Some(h) {
+        pending.push((channel, HoldEnded, h, device_name_for(st, h)))
+      }
+      let final_st = w.channel(channel)
+      if final_st.active_device() is Some(nl) && Some(nl.uid) != prev_live {
+        pending.push((channel, Switched, nl.uid, nl.name))
+      }
+      (record_events(w, pending, now_ms, effects), effects)
     }
     ForgetDevice(channel~, uid~, now_ms~) => {
       let st = world.channel(channel)
@@ -455,10 +651,11 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
       }
       (w, [PersistConfig])
     }
-    HoldDevice(channel~, uid~) => {
+    HoldDevice(channel~, uid~, now_ms~) => {
       let st = world.channel(channel)
       guard st.connected_by_uid(uid) is Some(dev) else { return (world, []) }
       guard !st.is_uid_blocked(uid) else { return (world, []) }
+      let prev_live = st.active_device().map(fn(d) { d.uid })
       let best = st.best_connected()
       let is_best = match best {
         Some(b) => b.uid == uid
@@ -471,11 +668,24 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
         effects.push(SetSystemDefault(channel~, device_id=dev.id))
         next_st = { ..next_st, current_default_id: dev.id, }
       }
-      ({ ..world.with_channel(channel, next_st), status_notice: "", }, effects)
+      let pending : Array[(Channel, RoutingEventKind, String, String)] = []
+      if st.hold_uid is Some(prev_h) && next_hold != Some(prev_h) {
+        pending.push((channel, HoldEnded, prev_h, device_name_for(st, prev_h)))
+      }
+      if next_hold is Some(h) && st.hold_uid != Some(h) {
+        pending.push((channel, HoldStarted, h, dev.name))
+      } else if pending.is_empty() && Some(dev.uid) != prev_live {
+        pending.push((channel, Switched, dev.uid, dev.name))
+      }
+      let next_w = {
+        ..world.with_channel(channel, next_st),
+        status_notice: "",
+      }
+      (record_events(next_w, pending, now_ms, effects), effects)
     }
-    ClearHold(channel~) => {
+    ClearHold(channel~, now_ms~) => {
       let st = world.channel(channel)
-      guard st.hold_uid is Some(_) else { return (world, []) }
+      guard st.hold_uid is Some(h) else { return (world, []) }
       let next_st = { ..st, hold_uid: None, }
       let effects : Array[Effect] = []
       let w = enforce_channel_now(
@@ -483,7 +693,10 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
         channel,
         effects,
       )
-      (w, effects)
+      let pending : Array[(Channel, RoutingEventKind, String, String)] = [
+        (channel, HoldEnded, h, device_name_for(st, h)),
+      ]
+      (record_events(w, pending, now_ms, effects), effects)
     }
     SelectChannel(ch) =>
       if ch == world.active_channel {
@@ -493,15 +706,24 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
       }
     ToggleBlockedTray =>
       ({ ..world, blocked_expanded: !world.blocked_expanded, }, [])
-    TogglePaused => {
+    TogglePaused(now_ms~) => {
       let next_paused = !world.paused
+      let prev_in = world.input.active_device().map(fn(d) { d.uid })
+      let prev_out = world.output.active_device().map(fn(d) { d.uid })
       let effects : Array[Effect] = [PersistConfig]
       let mut w : World = { ..world, paused: next_paused, status_notice: "", }
+      let pending : Array[(Channel, RoutingEventKind, String, String)] = []
       if !next_paused {
         w = enforce_channel_now(w, Input, effects)
         w = enforce_channel_now(w, Output, effects)
+        if w.input.active_device() is Some(nl) && Some(nl.uid) != prev_in {
+          pending.push((Input, Switched, nl.uid, nl.name))
+        }
+        if w.output.active_device() is Some(nl) && Some(nl.uid) != prev_out {
+          pending.push((Output, Switched, nl.uid, nl.name))
+        }
       }
-      (w, effects)
+      (record_events(w, pending, now_ms, effects), effects)
     }
     SetLaunchAtLogin(on) =>
       if on == world.launch_at_login {
@@ -516,9 +738,11 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
       } else {
         ({ ..world, popover_open: open, }, [])
       }
-    Undo => {
+    Undo(now_ms~) => {
       guard world.undo is Some(u) else { return (world, []) }
       let st = world.channel(u.channel)
+      let prev_live = st.active_device().map(fn(d) { d.uid })
+      let prev_hold = st.hold_uid
       // Restore ranked & blocked; also ensure any currently connected device
       // isn't dropped if it wasn't in prev lists.
       let restored_st : ChannelState = {
@@ -547,7 +771,19 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
         u.channel,
         effects,
       )
-      (w, effects)
+      let pending : Array[(Channel, RoutingEventKind, String, String)] = []
+      let post_st = w.channel(u.channel)
+      if prev_hold is Some(h) && post_st.hold_uid != Some(h) {
+        pending.push((u.channel, HoldEnded, h, device_name_for(st, h)))
+      }
+      if post_st.hold_uid is Some(h) && prev_hold != Some(h) {
+        pending.push((u.channel, HoldStarted, h, device_name_for(post_st, h)))
+      } else if pending.is_empty() &&
+        post_st.active_device() is Some(nl) &&
+        Some(nl.uid) != prev_live {
+        pending.push((u.channel, Switched, nl.uid, nl.name))
+      }
+      (record_events(w, pending, now_ms, effects), effects)
     }
     Tick(now_ms~) =>
       match world.undo {

@@ -1,18 +1,21 @@
 ///|
-/// Anchored studio-faceplate floating popover (`NSPanel`) hosting `@ui.popover_app`,
-/// with native mouse drag-and-drop reordering, hover tracking, outside-click
-/// dismissal, and keyboard navigation.
+/// Anchored floating popover (`NSPanel`) hosting `@ui.popover_app`, with native
+/// mouse click/drag-to-reorder/drag-to-block, hover tracking, 60fps spring
+/// layout animations, outside-click dismissal, and keyboard shortcuts (`Esc`,
+/// `⌘Z` Undo, `Backspace` to forget hovered offline device).
 
 ///|
 let popover_panel_decl : Ref[@Objc2Runtime.ClassDecl?] = { val: None, }
 
 ///|
 priv struct DragState {
-  from_idx : Int32
+  channel : @core.Channel
   uid : String
+  from_zone : @ui.RowZone
+  from_idx : Int32
+  start_x : Double
   start_y : Double
   active : Bool
-  last_slot : Int32
 }
 
 ///|
@@ -27,17 +30,17 @@ fn point_in_rect(
 }
 
 ///|
-/// Corner radius shared by the faceplate backdrop and its content clip.
-let faceplate_radius : Double = 13.0
+/// Corner radius matching `events.html` (`.pop { border-radius: 14px }`).
+let faceplate_radius : Double = 14.0
 
 ///|
-/// Machined dark-titanium faceplate with a crisp hairline frame.
+/// Dark card backdrop matching `#1c1e21` with `1px solid #ffffff1c` frame.
 fn make_popover_backdrop(width : Double, height : Double) -> @AppKit.NSView {
   let cv = @AppKit.NSView::with_frame(
     @CoreFoundation.CGRect::new(0.0, 0.0, width, height),
   )
   cv.set_corner_radius(faceplate_radius, masks_to_bounds=false)
-  cv.set_background_rgba(27.0 / 255.0, 30.0 / 255.0, 34.0 / 255.0, 1.0)
+  cv.set_background_rgba(28.0 / 255.0, 30.0 / 255.0, 33.0 / 255.0, 1.0)
   if cv.layer() is Some(layer) {
     layer.set_corner_curve(
       @QuartzCore.k_ca_corner_curve_continuous().unwrap_or("continuous"),
@@ -49,7 +52,7 @@ fn make_popover_backdrop(width : Double, height : Double) -> @AppKit.NSView {
           1.0,
           green=1.0,
           blue=1.0,
-          alpha=0.13,
+          alpha=0.11,
         ).cg_color(),
       ),
     )
@@ -187,6 +190,44 @@ fn anchored_frame(width : Double, height : Double) -> @CoreFoundation.CGRect {
 }
 
 ///|
+fn resize_panel_views(
+  win : @AppKit.NSWindow,
+  backdrop : @AppKit.NSView,
+  clip : @AppKit.NSView,
+  root_view : @AppKit.NSView?,
+  layout_size : Ref[(Double, Double)],
+  visible : Ref[Bool],
+  offscreen : Bool,
+  width : Double,
+  height : Double,
+  reposition~ : Bool,
+) -> Unit {
+  layout_size.val = (width, height)
+  let local_rect = @CoreFoundation.CGRect::new(0.0, 0.0, width, height)
+  if offscreen {
+    win.set_frame(
+      @CoreFoundation.CGRect::new(-30000.0, -30000.0, width, height),
+      display=true,
+    )
+  } else if reposition || !visible.val {
+    win.set_frame(anchored_frame(width, height), display=true)
+  } else {
+    // Keep top edge pinned under the menu bar as rows expand/collapse!
+    let cur = win.frame()
+    let top_y = cur.origin.y + cur.size.height
+    win.set_frame(
+      @CoreFoundation.CGRect::new(cur.origin.x, top_y - height, width, height),
+      display=true,
+    )
+  }
+  backdrop.set_frame(local_rect)
+  clip.set_frame(local_rect)
+  if root_view is Some(rv) {
+    rv.set_frame(local_rect)
+  }
+}
+
+///|
 pub struct Popover {
   priv win : @AppKit.NSWindow
   priv surface : @UiAppKit.AppKitSurface
@@ -232,9 +273,8 @@ pub fn Popover::new(
   let layout_size : Ref[(Double, Double)] = { val: (init_w, init_h), }
   let last_world : Ref[@core.World] = { val: @core.World::default(), }
   let visible : Ref[Bool] = { val: false, }
-  let selected_index : Ref[Int32] = { val: 0, }
   let drag_state : Ref[DragState?] = { val: None, }
-  let last_hover : Ref[String?] = { val: None, }
+  let last_hover : Ref[(@core.Channel, String)?] = { val: None, }
 
   let base = surface.host_ops()
   let root_ops = @UiNativeReconciler.HostOps::make(
@@ -248,6 +288,7 @@ pub fn Popover::new(
     run_host_effect=base.run_host_effect,
     set_window_title=base.set_window_title,
     schedule_flush?=base.schedule_flush,
+    schedule_frame?=base.schedule_frame,
     commit=base.commit,
     engine_layout=base.engine_layout,
     viewport_size=fn() {
@@ -268,12 +309,12 @@ pub fn Popover::new(
   )
   let root = @UiNativeReconciler.mount_root(
     root_ops,
-    @ui.popover_app(emit~),
+    @ui.popover_app(emit~, animate=!offscreen),
     (),
   )
   root.set_dark_mode(true)
 
-  // Local keyboard monitor for fast keyboard reordering and channel switching.
+  // Local keyboard monitor: Esc closes, ⌘Z undoes, Backspace forgets hovered offline device.
   let key_monitor = if offscreen {
     None
   } else {
@@ -290,111 +331,32 @@ pub fn Popover::new(
         let flags = ev.modifier_flags() &
           @AppKit.NSEventModifierFlags::device_independent_flags_mask()
         let cmd = @AppKit.NSEventModifierFlags::command()
-        let opt = @AppKit.NSEventModifierFlags::option()
-        let w = last_world.val
-        let ch = w.active_channel
-        let st = w.active_state()
-        let count = st.ranked.length()
 
         if code == 53 {
-          // Esc closes popover
           emit(@ui.CoreEvent(SetPopoverOpen(false)))
           return None
         }
-        if code == 48 && flags.is_empty() {
-          // Tab switches Input <-> Output
-          selected_index.val = 0
-          root.send(@ui.SetSelectedIndex(0))
-          emit(@ui.CoreEvent(SelectChannel(ch.other())))
-          return None
-        }
-        if code == 18 && flags.is_empty() {
-          selected_index.val = 0
-          root.send(@ui.SetSelectedIndex(0))
-          emit(@ui.CoreEvent(SelectChannel(Input)))
-          return None
-        }
-        if code == 19 && flags.is_empty() {
-          selected_index.val = 0
-          root.send(@ui.SetSelectedIndex(0))
-          emit(@ui.CoreEvent(SelectChannel(Output)))
-          return None
-        }
         if code == 6 && flags == cmd {
-          // ⌘Z Undo
-          emit(@ui.CoreEvent(Undo))
-          return None
-        }
-        if count == 0 {
-          return Some(ev)
-        }
-        let sel = selected_index.val.max(0).min(count - 1)
-        let sel_uid = st.ranked[sel].uid
-
-        if code == 126 {
-          // Up Arrow
-          if flags == cmd {
-            selected_index.val = 0
-            root.send(@ui.SetSelectedIndex(0))
-            emit(@ui.CoreEvent(MoveToTop(channel=ch, uid=sel_uid, now_ms=0L)))
-            return None
-          }
-          if flags == opt {
-            if sel > 0 {
-              selected_index.val = sel - 1
-              root.send(@ui.SetSelectedIndex(sel - 1))
-              emit(@ui.CoreEvent(MoveUp(channel=ch, uid=sel_uid, now_ms=0L)))
-            }
-            return None
-          }
-          if flags.is_empty() {
-            let next_sel = (sel - 1).max(0)
-            selected_index.val = next_sel
-            root.send(@ui.SetSelectedIndex(next_sel))
-            root.flush()
-            return None
-          }
-        }
-        if code == 125 {
-          // Down Arrow
-          if flags == opt {
-            if sel + 1 < count {
-              selected_index.val = sel + 1
-              root.send(@ui.SetSelectedIndex(sel + 1))
-              emit(@ui.CoreEvent(MoveDown(channel=ch, uid=sel_uid, now_ms=0L)))
-            }
-            return None
-          }
-          if flags.is_empty() {
-            let next_sel = (sel + 1).min(count - 1)
-            selected_index.val = next_sel
-            root.send(@ui.SetSelectedIndex(next_sel))
-            root.flush()
-            return None
-          }
-        }
-        if code == 36 && flags.is_empty() {
-          // Return activates / holds selected connected device
-          emit(@ui.CoreEvent(HoldDevice(channel=ch, uid=sel_uid)))
+          emit(@ui.CoreEvent(Undo(now_ms=0L)))
           return None
         }
         if code == 51 && flags.is_empty() {
-          // Backspace: forget if offline, otherwise block
-          if st.connected_by_uid(sel_uid) is None {
-            emit(
-              @ui.CoreEvent(ForgetDevice(channel=ch, uid=sel_uid, now_ms=0L)),
-            )
-          } else {
-            emit(@ui.CoreEvent(BlockDevice(channel=ch, uid=sel_uid, now_ms=0L)))
+          if last_hover.val is Some((ch, uid)) {
+            let st = last_world.val.channel(ch)
+            if st.connected_by_uid(uid) is None {
+              emit(@ui.CoreEvent(ForgetDevice(channel=ch, uid~, now_ms=0L)))
+              return None
+            }
           }
-          return None
         }
         Some(ev)
       },
     )
   }
 
-  // Local mouse monitor for native drag-and-drop row reordering + hover feedback.
+  // Local mouse monitor for row click-to-hold/unblock, drag-to-reorder/block,
+  // and hover footer copy. Section header "Back to auto" pills pass straight
+  // through to their native `pressable`.
   let mouse_mask = @AppKit.NSEventMask::left_mouse_down() |
     @AppKit.NSEventMask::left_mouse_dragged() |
     @AppKit.NSEventMask::left_mouse_up() |
@@ -413,60 +375,87 @@ pub fn Popover::new(
       }
       let (cur_w, cur_h) = layout_size.val
       let loc = ev.location_in_window()
+      let in_bounds = from_pop &&
+        loc.x >= 0.0 &&
+        loc.x <= cur_w &&
+        loc.y >= 0.0 &&
+        loc.y <= cur_h
       let y_from_top = cur_h - loc.y
       let w = last_world.val
-      let st = w.active_state()
 
       if ev_type == @AppKit.NSEventType::mouse_moved() {
-        if from_pop {
-          let hov : String? = match @ui.row_index_at_y(w, y_from_top) {
-            Some(idx) if idx >= 0 && idx < st.ranked.length() =>
-              Some(st.ranked[idx].uid)
-            _ => None
-          }
-          if hov != last_hover.val {
-            last_hover.val = hov
-            root.send(@ui.SetHover(hov))
-            root.flush()
-          }
+        let hov : (@core.Channel, String)? = if in_bounds {
+          @ui.row_hit_at_y(w, y_from_top).map(fn(hit) { (hit.channel, hit.uid) })
+        } else {
+          None
+        }
+        if hov != last_hover.val {
+          last_hover.val = hov
+          root.send(@ui.SetHover(hov))
+          root.flush()
         }
         return Some(ev)
       }
 
       if ev_type == @AppKit.NSEventType::left_mouse_down() {
         drag_state.val = None
-        if from_pop &&
-          loc.x >= @ui.outer_pad_x &&
-          loc.x <= cur_w - @ui.outer_pad_x - @ui.row_actions_zone_width {
-          if @ui.row_index_at_y(w, y_from_top) is Some(idx) &&
-            idx >= 0 &&
-            idx < st.ranked.length() {
-            selected_index.val = idx
-            root.send(@ui.SetSelectedIndex(idx))
-            drag_state.val = Some({
-              from_idx: idx,
-              uid: st.ranked[idx].uid,
-              start_y: y_from_top,
-              active: false,
-              last_slot: idx,
-            })
-          }
+        if in_bounds && @ui.row_hit_at_y(w, y_from_top) is Some(hit) {
+          drag_state.val = Some({
+            channel: hit.channel,
+            uid: hit.uid,
+            from_zone: hit.zone,
+            from_idx: hit.index,
+            start_x: loc.x,
+            start_y: y_from_top,
+            active: false,
+          })
+          return None
         }
         return Some(ev)
       }
 
       if ev_type == @AppKit.NSEventType::left_mouse_dragged() {
         if drag_state.val is Some(ds) {
-          let now_active = ds.active || (y_from_top - ds.start_y).abs() >= 5.0
+          let dx = loc.x - ds.start_x
+          let dy = y_from_top - ds.start_y
+          let now_active = ds.active || dx * dx + dy * dy >= 16.0
           if now_active {
-            let slot = @ui.drop_slot_at_y(w, y_from_top)
-            if !ds.active || slot != ds.last_slot {
-              root.send(@ui.DragUpdate(uid=Some(ds.uid), drop_slot=Some(slot)))
-              root.flush()
+            let (tz, ti) = @ui.drag_target_at_y(
+              w,
+              ds.channel,
+              ds.from_zone,
+              y_from_top,
+            )
+            let preview : @ui.DragPreview = {
+              channel: ds.channel,
+              uid: ds.uid,
+              from_zone: ds.from_zone,
+              from_index: ds.from_idx,
+              pointer_y: y_from_top,
+              target_zone: tz,
+              target_index: ti,
             }
-            drag_state.val = Some({ ..ds, active: true, last_slot: slot, })
+            let next_h = @ui.popover_height(w, drag=Some(preview))
+            if (next_h - cur_h).abs() > 0.5 {
+              resize_panel_views(
+                win,
+                backdrop,
+                clip,
+                root_view,
+                layout_size,
+                visible,
+                offscreen,
+                @ui.popover_width,
+                next_h,
+                reposition=false,
+              )
+            }
+            drag_state.val = Some({ ..ds, active: true, })
+            root.send(@ui.DragMove(preview))
+            root.flush()
             return None
           }
+          return None
         }
         return Some(ev)
       }
@@ -475,26 +464,28 @@ pub fn Popover::new(
         if drag_state.val is Some(ds) {
           drag_state.val = None
           if ds.active {
-            root.send(@ui.DragUpdate(uid=None, drop_slot=None))
-            root.flush()
-            let count = st.ranked.length()
-            if @ui.drag_target_index(ds.from_idx, ds.last_slot, count)
-              is Some(target_idx) {
-              selected_index.val = target_idx
-              root.send(@ui.SetSelectedIndex(target_idx))
-              emit(
-                @ui.CoreEvent(
-                  MoveToIndex(
-                    channel=w.active_channel,
-                    uid=ds.uid,
-                    index=target_idx,
-                    now_ms=0L,
-                  ),
-                ),
+            let next_h = @ui.popover_height(w)
+            if (next_h - cur_h).abs() > 0.5 {
+              resize_panel_views(
+                win,
+                backdrop,
+                clip,
+                root_view,
+                layout_size,
+                visible,
+                offscreen,
+                @ui.popover_width,
+                next_h,
+                reposition=false,
               )
             }
-            return None
+            root.send(@ui.DragEnd)
+            root.flush()
+          } else {
+            root.send(@ui.ClickRow(ds.channel, ds.uid))
+            root.flush()
           }
+          return None
         }
         return Some(ev)
       }
@@ -546,44 +537,21 @@ pub fn Popover::new(
 }
 
 ///|
-fn Popover::apply_size(
+pub fn Popover::render_at(
   self : Popover,
-  width : Double,
-  height : Double,
-  reposition~ : Bool,
+  world : @core.World,
+  now_ms~ : Int64,
+  tz_offset_min~ : Int32,
+  drag~ : @ui.DragPreview? = None,
 ) -> Unit {
-  self.layout_size.val = (width, height)
-  let local_rect = @CoreFoundation.CGRect::new(0.0, 0.0, width, height)
-  if self.offscreen {
-    self.win.set_frame(
-      @CoreFoundation.CGRect::new(-30000.0, -30000.0, width, height),
-      display=true,
-    )
-  } else if reposition || !self.visible.val {
-    self.win.set_frame(anchored_frame(width, height), display=true)
-  } else {
-    // Keep top edge pinned under the menu bar as rows expand/collapse!
-    let cur = self.win.frame()
-    let top_y = cur.origin.y + cur.size.height
-    self.win.set_frame(
-      @CoreFoundation.CGRect::new(cur.origin.x, top_y - height, width, height),
-      display=true,
-    )
-  }
-  self.backdrop.set_frame(local_rect)
-  self.clip.set_frame(local_rect)
-  if self.root_view is Some(rv) {
-    rv.set_frame(local_rect)
-  }
-}
-
-///|
-pub fn Popover::render(self : Popover, world : @core.World) -> Unit {
   self.last_world.val = world
   let should_show = self.offscreen || world.popover_open
   if !should_show {
     if self.visible.val {
       self.visible.val = false
+      self.root.send(@ui.SetHover(None))
+      self.root.send(@ui.DragCancel)
+      self.root.flush()
       self.win.order_out()
     }
     return
@@ -591,9 +559,24 @@ pub fn Popover::render(self : Popover, world : @core.World) -> Unit {
 
   let was_visible = self.visible.val
   let w = @ui.popover_width
-  let h = @ui.popover_height(world)
-  self.apply_size(w, h, reposition=!was_visible)
-  self.root.send(@ui.SyncWorld(world))
+  let h = @ui.popover_height(world, drag~)
+  resize_panel_views(
+    self.win,
+    self.backdrop,
+    self.clip,
+    self.root_view,
+    self.layout_size,
+    self.visible,
+    self.offscreen,
+    w,
+    h,
+    reposition=!was_visible,
+  )
+  self.root.send(@ui.SyncWorld(world, now_ms~, tz_offset_min~))
+  match drag {
+    Some(d) => self.root.send(@ui.DragMove(d))
+    None => self.root.send(@ui.DragCancel)
+  }
   self.root.flush()
   self.win.invalidate_shadow()
 
@@ -605,6 +588,15 @@ pub fn Popover::render(self : Popover, world : @core.World) -> Unit {
       self.win.make_key_and_order_front()
     }
   }
+}
+
+///|
+pub fn Popover::render(self : Popover, world : @core.World) -> Unit {
+  self.render_at(
+    world,
+    now_ms=@sys.now_ms(),
+    tz_offset_min=local_tz_offset_min(),
+  )
 }
 
 ///|
