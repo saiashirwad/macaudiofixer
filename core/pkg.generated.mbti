@@ -20,6 +20,8 @@ pub let history_window_ms : Int64
 
 pub fn latest_takeover(Array[RoutingEvent], Int64) -> RoutingEvent?
 
+pub fn latest_takeover_burst(Array[RoutingEvent], Int64) -> (RoutingEvent, Int32)?
+
 pub fn parse_config(String) -> SavedConfig
 
 pub fn parse_history(String) -> Array[RoutingEvent]
@@ -31,6 +33,8 @@ pub fn serialize_config(SavedConfig) -> String
 pub fn serialize_history(Array[RoutingEvent]) -> String
 
 pub fn step(World, Event) -> (World, Array[Effect])
+
+pub let takeover_burst_ms : Int64
 
 pub let undo_ttl_ms : Int64
 
@@ -85,6 +89,7 @@ pub(all) struct ConnectedDevice {
   uid : String
   name : String
   transport : Transport
+  volume : Double?
 }
 
 #derive(Eq, @debug.Debug)
@@ -93,6 +98,7 @@ pub(all) enum Effect {
   PersistConfig
   PersistHistory
   ApplyLaunchAtLogin(Bool)
+  SetDeviceVolume(channel~ : Channel, device_id~ : UInt32, volume~ : Double)
 }
 
 #derive(Eq, @debug.Debug)
@@ -116,6 +122,8 @@ pub(all) enum Event {
   SetPopoverOpen(Bool)
   Undo(now_ms~ : Int64)
   Tick(now_ms~ : Int64)
+  VolumeObserved(channel~ : Channel, uid~ : String, volume~ : Double?)
+  UserSetVolume(channel~ : Channel, uid~ : String, volume~ : Double)
 }
 
 #derive(Eq, @debug.Debug)
