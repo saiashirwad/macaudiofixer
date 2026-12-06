@@ -28,6 +28,8 @@ pub fn login_set_enabled(Bool) -> Bool
 
 pub fn now_ms() -> Int64
 
+pub fn register_bundled_fonts() -> Unit
+
 pub fn status_anchor_rect() -> (Double, Double, Double, Double)?
 
 pub fn status_install() -> Unit

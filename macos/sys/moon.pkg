@@ -1,17 +1,12 @@
 import {
   "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/env",
+  "opraying/objc2/Objc2Runtime",
+  "opraying/objc2/Foundation",
+  "opraying/objc2/AppKit",
+  "opraying/objc2/CoreAudio",
+  "opraying/objc2/CoreText",
   "texoport/macaudiofixer/core",
 }
 
 supported_targets = "native"
-
-options(
-  "native-stub": [
-    "stub_events.m",
-    "stub_audio.m",
-    "stub_status.m",
-    "stub_login.m",
-    "stub_fonts.m",
-  ],
-  link: { "native": { "stub-cc-flags": "-O2 -DNDEBUG" } },
-)
