@@ -21,16 +21,16 @@ let pending_events : Array[NativeEvent] = []
 let audio_subs : Array[@Objc2Runtime.Subscription] = []
 
 ///|
-let tray_item : Ref[@AppKit.SystemTrayItem?] = { val: None }
+let tray_item : Ref[@AppKit.SystemTrayItem?] = { val: None, }
 
 ///|
-let tray_mode : Ref[Int32] = { val: 0 }
+let tray_mode : Ref[Int32] = { val: 0, }
 
 ///|
-let tray_login_enabled : Ref[Bool] = { val: false }
+let tray_login_enabled : Ref[Bool] = { val: false, }
 
 ///|
-let fonts_registered : Ref[Bool] = { val: false }
+let fonts_registered : Ref[Bool] = { val: false, }
 
 ///|
 fn push_event(ev : NativeEvent) -> Unit {
@@ -171,7 +171,7 @@ pub fn audio_devices(ch : @core.Channel) -> Array[@core.ConnectedDevice] {
       Some(raw) => transport_from_fourcc(raw)
       None => @core.Transport::from_code(0)
     }
-    out.push({ id, uid, name, transport })
+    out.push({ id, uid, name, transport, })
   }
   out
 }
@@ -371,15 +371,13 @@ pub fn login_set_enabled(on : Bool) -> Bool {
   let fm = @Foundation.NSFileManager::default_manager()
   if !on {
     run_launchctl(["unload", path])
-    try fm.remove_item_at_path(path) catch {
+    fm.remove_item_at_path(path) catch {
       _ => ()
     }
     return true
   }
   let dir = "\{@Foundation.ns_home_directory()}/Library/LaunchAgents"
-  try
-    fm.create_directory_at_path_with_intermediate_directories(dir, true)
-  catch {
+  fm.create_directory_at_path_with_intermediate_directories(dir, true) catch {
     _ => ()
   }
   let exe = xml_escape(launch_executable_path())

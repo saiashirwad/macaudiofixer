@@ -36,8 +36,6 @@ pub let popover_width : Double
 
 pub fn preview_lists(@core.World, @core.Channel, DragPreview?) -> (Array[@core.RankedEntry], Array[@core.RankedEntry])
 
-pub let rank_right_x : Double
-
 pub let ranked_row_h : Double
 
 pub fn row_hit_at_y(@core.World, Double) -> RowHit?
