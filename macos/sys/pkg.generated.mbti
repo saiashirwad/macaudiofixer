@@ -8,11 +8,17 @@ import {
 // Values
 pub fn audio_default_device(@core.Channel) -> UInt32
 
+pub fn audio_device_volume(@core.Channel, UInt32) -> Double?
+
 pub fn audio_devices(@core.Channel) -> Array[@core.ConnectedDevice]
 
 pub fn audio_install() -> Unit
 
 pub fn audio_set_default_device(@core.Channel, UInt32) -> Bool
+
+pub fn audio_set_device_volume(@core.Channel, UInt32, Double) -> Bool
+
+pub fn audio_watch_volumes(@core.Channel, Array[UInt32]) -> Unit
 
 pub fn bridge_check() -> Bool
 
@@ -43,6 +49,7 @@ pub(all) enum NativeEvent {
   AudioDevicesChanged
   DefaultInputChanged
   DefaultOutputChanged
+  VolumeChanged(@core.Channel, UInt32)
   TrayClick
   TrayOptionClick
   TrayPause

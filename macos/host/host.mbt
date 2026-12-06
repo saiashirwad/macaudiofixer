@@ -5,6 +5,7 @@
 ///|
 pub(open) trait Host {
   fn set_system_default(Self, @core.Channel, UInt32) -> Unit
+  fn set_device_volume(Self, @core.Channel, UInt32, Double) -> Unit
   fn save_config(Self, String) -> Unit
   fn save_history(Self, String) -> Unit
   fn set_launch_at_login(Self, Bool) -> Unit
@@ -64,6 +65,11 @@ fn status_tooltip_for(world : @core.World) -> String {
 ///|
 pub impl Host for LiveHost with fn set_system_default(_self, ch, id) {
   ignore(@sys.audio_set_default_device(ch, id))
+}
+
+///|
+pub impl Host for LiveHost with fn set_device_volume(_self, ch, id, volume) {
+  ignore(@sys.audio_set_device_volume(ch, id, volume))
 }
 
 ///|
