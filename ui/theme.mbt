@@ -138,12 +138,21 @@ fn keep_native_font(
 fn mono_text(
   text : String,
   size : Double,
-  color : @UiNative.ColorToken,
+  ink : String,
   weight~ : @UiNative.FontWeight = Medium,
   testid? : String,
 ) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
+  // Explicit hex ink: semantic color tokens resolve differently across
+  // ui-native versions, which turned the axis labels white in 0.8.2.
   keep_native_font(
-    @UiNative.label(text, role=Mono, font_size=size, weight~, color~, testid?),
+    @UiNative.label(
+      text,
+      role=Mono,
+      font_size=size,
+      weight~,
+      class="text-[\{ink}]",
+      testid?,
+    ),
   )
 }
 

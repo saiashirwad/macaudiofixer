@@ -201,7 +201,7 @@ fn time_axis_nodes(
         justify=Center,
         key="axis-break-\{i}",
         testid="axis-break-\{i}",
-        [mono_text("⋯\{b.label}", 9.0, Tertiary, weight=Medium)],
+        [mono_text("⋯\{b.label}", 9.0, ink_muted, weight=Medium)],
       ),
     )
   }
@@ -221,7 +221,7 @@ fn time_axis_nodes(
         justify=just,
         key="axis-label-\{i}",
         testid="axis-label-\{i}",
-        [mono_text(l.text, 9.0, Tertiary, weight=Medium)],
+        [mono_text(l.text, 9.0, ink_muted, weight=Medium)],
       ),
     )
   }
@@ -234,7 +234,7 @@ fn time_axis_nodes(
       justify=End,
       key="axis-now",
       testid="axis-now",
-      [mono_text("NOW", 9.0, Tertiary, weight=Medium)],
+      [mono_text("NOW", 9.0, ink_muted, weight=Medium)],
     ),
   )
 }
@@ -406,7 +406,7 @@ fn device_row_node(
       [
         ink_text(
           truncate_label(entry.name, 22),
-          13.0,
+          12.5,
           name_ink,
           weight=if is_live { Medium } else { Regular },
           testid="row-name-\{ch.key()}-\{entry.uid}",
