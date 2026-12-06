@@ -1,6 +1,6 @@
 ///|
-/// Low-level FFI wrappers around CoreAudio, NSStatusItem, LaunchAgents,
-/// and the native MPSC event queue.
+/// Pure-MoonBit macOS system layer over `opraying/objc2` (`CoreAudio`,
+/// `AppKit::SystemTrayItem`, `CoreText`, `Foundation`) — zero C/ObjC stubs.
 
 ///|
 pub(all) enum NativeEvent {
@@ -15,155 +15,266 @@ pub(all) enum NativeEvent {
 }
 
 ///|
-fn cstr_bytes(s : String) -> Bytes {
-  @utf8.encode("\{s}\u{00}")
+let pending_events : Array[NativeEvent] = []
+
+///|
+let audio_subs : Array[@Objc2Runtime.Subscription] = []
+
+///|
+let tray_item : Ref[@AppKit.SystemTrayItem?] = { val: None }
+
+///|
+let tray_mode : Ref[Int32] = { val: 0 }
+
+///|
+let tray_login_enabled : Ref[Bool] = { val: false }
+
+///|
+let fonts_registered : Ref[Bool] = { val: false }
+
+///|
+fn push_event(ev : NativeEvent) -> Unit {
+  pending_events.push(ev)
+  @Foundation.NSNotificationCenter::default_center().post_notification_name(
+    "MacAudioFixerBridgeEventsReady",
+  )
 }
 
 ///|
-extern "C" fn cc_ma_bridge_check() -> Int32 = "mbt_ma_bridge_check"
-
-///|
-extern "C" fn cc_ma_pop_event() -> Int32 = "mbt_ma_pop_event"
-
-///|
-extern "C" fn cc_ma_now_ms() -> Int64 = "mbt_ma_now_ms"
-
-///|
-extern "C" fn cc_ma_exit(code : Int32) -> Unit = "mbt_ma_exit"
-
-///|
-#borrow(msg)
-extern "C" fn cc_ma_eprintln(msg : Bytes) -> Unit = "mbt_ma_eprintln"
-
-///|
-extern "C" fn cc_ma_audio_install() -> Unit = "mbt_ma_audio_install"
-
-///|
-extern "C" fn cc_ma_audio_snapshot(kind : Int32) -> Int32 = "mbt_ma_audio_snapshot"
-
-///|
-extern "C" fn cc_ma_audio_item_id(idx : Int32) -> UInt32 = "mbt_ma_audio_item_id"
-
-///|
-extern "C" fn cc_ma_audio_item_transport(idx : Int32) -> Int32 = "mbt_ma_audio_item_transport"
-
-///|
-extern "C" fn cc_ma_audio_item_uid(idx : Int32) -> Bytes = "mbt_ma_audio_item_uid"
-
-///|
-extern "C" fn cc_ma_audio_item_name(idx : Int32) -> Bytes = "mbt_ma_audio_item_name"
-
-///|
-extern "C" fn cc_ma_audio_default_device(kind : Int32) -> UInt32 = "mbt_ma_audio_default_device"
-
-///|
-extern "C" fn cc_ma_audio_set_default_device(
-  kind : Int32,
-  dev_id : UInt32,
-) -> Int32 = "mbt_ma_audio_set_default_device"
-
-///|
-extern "C" fn cc_ma_status_install() -> Unit = "mbt_ma_status_install"
-
-///|
-#borrow(tooltip)
-extern "C" fn cc_ma_status_set_state(
-  mode : Int32,
-  login_enabled : Int32,
-  tooltip : Bytes,
-) -> Unit = "mbt_ma_status_set_state"
-
-///|
-#borrow(out)
-extern "C" fn cc_ma_status_anchor_rect(out : FixedArray[Double]) -> Int32 = "mbt_ma_status_anchor_rect"
-
-///|
-extern "C" fn cc_ma_login_is_enabled() -> Int32 = "mbt_ma_login_is_enabled"
-
-///|
-extern "C" fn cc_ma_login_set_enabled(on : Int32) -> Int32 = "mbt_ma_login_set_enabled"
-
-///|
-fn channel_code(ch : @core.Channel) -> Int32 {
-  match ch {
-    Input => 0
-    Output => 1
+/// Register bundled fonts from `<bundle>/Contents/Resources/Fonts` and
+/// `./Resources/Fonts` via `CoreText::ct_register_fonts_in_dir`.
+pub fn register_bundled_fonts() -> Unit {
+  if fonts_registered.val {
+    return
   }
+  fonts_registered.val = true
+  if @Foundation.NSBundle::main_bundle().resource_path() is Some(res) {
+    ignore(@CoreText.ct_register_fonts_in_dir("\{res}/Fonts"))
+  }
+  ignore(@CoreText.ct_register_fonts_in_dir("./Resources/Fonts"))
 }
 
 ///|
 pub fn bridge_check() -> Bool {
-  cc_ma_bridge_check() != 0
+  try {
+    let _ = @CoreAudio.audio_hardware_get_property_info(
+      @CoreAudio.kAudioHardwarePropertyDevices,
+    )
+    true
+  } catch {
+    _ => false
+  }
 }
 
 ///|
 pub fn now_ms() -> Int64 {
-  cc_ma_now_ms()
+  (@Foundation.NSDate::date().time_interval_since1970() * 1000.0).to_int64()
 }
 
 ///|
 pub fn exit_process(code : Int32) -> Unit {
-  cc_ma_exit(code)
+  @env.exit(code)
 }
 
 ///|
 pub fn eprintln(msg : String) -> Unit {
-  cc_ma_eprintln(cstr_bytes(msg))
+  let data = @Foundation.NSData::from_bytes(@utf8.encode("\{msg}\n"))
+  @Foundation.NSFileHandle::file_handle_with_standard_error().write_data(data)
 }
 
 ///|
 pub fn drain_events() -> Array[NativeEvent] {
-  let out : Array[NativeEvent] = []
-  while true {
-    let kind = cc_ma_pop_event()
-    guard kind != 0 else { break }
-    match kind {
-      1 => out.push(AudioDevicesChanged)
-      2 => out.push(DefaultInputChanged)
-      3 => out.push(DefaultOutputChanged)
-      4 => out.push(TrayClick)
-      5 => out.push(TrayOptionClick)
-      6 => out.push(TrayPause)
-      7 => out.push(TrayLogin)
-      8 => out.push(TrayQuit)
-      _ => ()
-    }
-  }
+  let out = pending_events.copy()
+  pending_events.clear()
   out
 }
 
 ///|
 pub fn audio_install() -> Unit {
-  cc_ma_audio_install()
+  if !audio_subs.is_empty() {
+    return
+  }
+  audio_subs.push(
+    @CoreAudio.on_audio_property_changed(
+      @CoreAudio.K_AUDIO_OBJECT_SYSTEM_OBJECT,
+      @CoreAudio.AudioObjectPropertyAddress::new(
+        @CoreAudio.K_AUDIO_HARDWARE_PROPERTY_DEVICES,
+      ),
+      fn(_) { push_event(AudioDevicesChanged) },
+      on_main=true,
+    ),
+  )
+  audio_subs.push(
+    @CoreAudio.on_audio_property_changed(
+      @CoreAudio.K_AUDIO_OBJECT_SYSTEM_OBJECT,
+      @CoreAudio.AudioObjectPropertyAddress::new(
+        @CoreAudio.K_AUDIO_HARDWARE_PROPERTY_DEFAULT_INPUT_DEVICE,
+      ),
+      fn(_) { push_event(DefaultInputChanged) },
+      on_main=true,
+    ),
+  )
+  audio_subs.push(
+    @CoreAudio.on_audio_property_changed(
+      @CoreAudio.K_AUDIO_OBJECT_SYSTEM_OBJECT,
+      @CoreAudio.AudioObjectPropertyAddress::new(
+        @CoreAudio.K_AUDIO_HARDWARE_PROPERTY_DEFAULT_OUTPUT_DEVICE,
+      ),
+      fn(_) { push_event(DefaultOutputChanged) },
+      on_main=true,
+    ),
+  )
+}
+
+///|
+fn transport_from_fourcc(raw : UInt32) -> @core.Transport {
+  if raw == @CoreAudio.kAudioDeviceTransportTypeBuiltIn {
+    BuiltIn
+  } else if raw == @CoreAudio.kAudioDeviceTransportTypeBluetooth ||
+    raw == @CoreAudio.kAudioDeviceTransportTypeBluetoothLE {
+    Bluetooth
+  } else if raw == @CoreAudio.kAudioDeviceTransportTypeUSB {
+    Usb
+  } else if raw == @CoreAudio.kAudioDeviceTransportTypeDisplayPort ||
+    raw == @CoreAudio.kAudioDeviceTransportTypeHDMI ||
+    raw == @CoreAudio.kAudioDeviceTransportTypeThunderbolt {
+    Display
+  } else if raw == @CoreAudio.kAudioDeviceTransportTypeVirtual ||
+    raw == @CoreAudio.kAudioDeviceTransportTypeAggregate ||
+    raw == @CoreAudio.kAudioDeviceTransportTypeAutoAggregate {
+    Virtual
+  } else {
+    @core.Transport::from_code(0)
+  }
 }
 
 ///|
 pub fn audio_devices(ch : @core.Channel) -> Array[@core.ConnectedDevice] {
-  let count = cc_ma_audio_snapshot(channel_code(ch))
+  let is_input = ch == Input
+  let ids = @CoreAudio.audio_device_ids()
   let out : Array[@core.ConnectedDevice] = []
-  for i in 0..<count {
-    let id = cc_ma_audio_item_id(i)
-    let transport = @core.Transport::from_code(cc_ma_audio_item_transport(i))
-    let uid = @utf8.decode_lossy(cc_ma_audio_item_uid(i)[:])
-    let name = @utf8.decode_lossy(cc_ma_audio_item_name(i)[:])
-    out.push({ id, uid, name, transport, })
+  for id in ids {
+    if @CoreAudio.audio_device_channel_count(id, input=is_input) <= 0 {
+      continue
+    }
+    if !@CoreAudio.audio_device_can_be_default(id, input=is_input) {
+      continue
+    }
+    guard @CoreAudio.audio_device_uid(id) is Some(uid) && !uid.is_empty() else {
+      continue
+    }
+    let name = match @CoreAudio.audio_device_name(id) {
+      Some(n) if !n.is_empty() => n
+      _ => uid
+    }
+    let transport = match @CoreAudio.audio_device_transport_type(id) {
+      Some(raw) => transport_from_fourcc(raw)
+      None => @core.Transport::from_code(0)
+    }
+    out.push({ id, uid, name, transport })
   }
   out
 }
 
 ///|
 pub fn audio_default_device(ch : @core.Channel) -> UInt32 {
-  cc_ma_audio_default_device(channel_code(ch))
+  let opt = match ch {
+    Input => @CoreAudio.audio_default_input_device()
+    Output => @CoreAudio.audio_default_output_device()
+  }
+  opt.unwrap_or(0U)
 }
 
 ///|
 pub fn audio_set_default_device(ch : @core.Channel, id : UInt32) -> Bool {
-  cc_ma_audio_set_default_device(channel_code(ch), id) != 0
+  match ch {
+    Input => @CoreAudio.audio_set_default_input_device(id)
+    Output => @CoreAudio.audio_set_default_output_device(id)
+  }
+}
+
+///|
+fn apply_tray_icon(tray : @AppKit.SystemTrayItem, mode : Int32) -> Unit {
+  let symbol = if mode == 2 {
+    "mic.slash"
+  } else if mode == 1 {
+    "mic.circle.fill"
+  } else {
+    "mic.fill"
+  }
+  if tray.set_sf_symbol(
+      symbol,
+      accessibility_description="MacAudioFixer",
+      template=true,
+    ) {
+    tray.set_title("")
+  } else {
+    tray.set_title(if mode == 2 { "⊘" } else { "🎙" })
+  }
+  tray.set_appears_disabled(mode == 2)
+}
+
+///|
+fn show_tray_context_menu(tray : @AppKit.SystemTrayItem) -> Unit {
+  let menu = @AppKit.NSMenu::new_popup(title="MacAudioFixer")
+  let subs : Array[@Objc2Runtime.Subscription] = []
+  let pause_item = @AppKit.NSMenuItem::alloc().init_with_title(
+    if tray_mode.val == 2 {
+      "Resume Auto-Priority"
+    } else {
+      "Pause Auto-Priority"
+    },
+    action=None,
+    key_equivalent="",
+  )
+  subs.push(pause_item.on_action(fn(_) { push_event(TrayPause) }))
+  menu.add_item(pause_item)
+
+  let login_item = @AppKit.NSMenuItem::alloc().init_with_title(
+    "Launch at Login",
+    action=None,
+    key_equivalent="",
+  )
+  login_item.set_state(if tray_login_enabled.val { 1L } else { 0L })
+  subs.push(login_item.on_action(fn(_) { push_event(TrayLogin) }))
+  menu.add_item(login_item)
+
+  menu.add_separator()
+
+  let quit_item = @AppKit.NSMenuItem::alloc().init_with_title(
+    "Quit MacAudioFixer",
+    action=None,
+    key_equivalent="q",
+  )
+  subs.push(quit_item.on_action(fn(_) { push_event(TrayQuit) }))
+  menu.add_item(quit_item)
+
+  tray.popup_menu(menu)
+  for sub in subs {
+    sub.cancel()
+  }
 }
 
 ///|
 pub fn status_install() -> Unit {
-  cc_ma_status_install()
+  register_bundled_fonts()
+  if tray_item.val is Some(_) {
+    return
+  }
+  let tray = @AppKit.SystemTrayItem::new()
+  apply_tray_icon(tray, 0)
+  ignore(
+    tray.on_click_event(fn(ev) {
+      if ev.is_right_click {
+        show_tray_context_menu(tray)
+      } else if ev.option_pressed {
+        push_event(TrayOptionClick)
+      } else {
+        push_event(TrayClick)
+      }
+    }),
+  )
+  tray_item.val = Some(tray)
 }
 
 ///|
@@ -172,33 +283,110 @@ pub fn status_set_state(
   login_enabled : Bool,
   tooltip : String,
 ) -> Unit {
-  cc_ma_status_set_state(
-    mode,
-    if login_enabled {
-      1
-    } else {
-      0
-    },
-    cstr_bytes(tooltip),
-  )
-}
-
-///|
-pub fn status_anchor_rect() -> (Double, Double, Double, Double)? {
-  let buf : FixedArray[Double] = [0.0, 0.0, 0.0, 0.0]
-  if cc_ma_status_anchor_rect(buf) != 0 {
-    Some((buf[0], buf[1], buf[2], buf[3]))
-  } else {
-    None
+  tray_mode.val = mode
+  tray_login_enabled.val = login_enabled
+  match tray_item.val {
+    Some(tray) => {
+      apply_tray_icon(tray, mode)
+      tray.set_tooltip(Some(tooltip))
+    }
+    None => ()
   }
 }
 
 ///|
+pub fn status_anchor_rect() -> (Double, Double, Double, Double)? {
+  match tray_item.val {
+    Some(tray) =>
+      match tray.anchor_rect() {
+        Some(r) => Some((r.origin.x, r.origin.y, r.size.width, r.size.height))
+        None => None
+      }
+    None => None
+  }
+}
+
+///|
+fn launch_agent_path() -> String {
+  let home = @Foundation.ns_home_directory()
+  "\{home}/Library/LaunchAgents/app.macaudiofixer.plist"
+}
+
+///|
+fn launch_executable_path() -> String {
+  let fm = @Foundation.NSFileManager::default_manager()
+  let installed = "/Applications/MacAudioFixer.app/Contents/MacOS/MacAudioFixer"
+  if fm.is_executable_file_at_path(installed) {
+    return installed
+  }
+  match @Foundation.NSBundle::main_bundle().executable_path() {
+    Some(p) if !p.is_empty() => p
+    _ => installed
+  }
+}
+
+///|
+fn run_launchctl(args : Array[String]) -> Unit {
+  let task = @Foundation.NSTask::new()
+  task.set_executable_url(Some(@Foundation.NSURL::file_path("/bin/launchctl")))
+  task.set_arguments(
+    Some(
+      @Foundation.NSArrayOf::from_array(
+        args.map(fn(a) { @Foundation.NSString::from_view(a) }),
+      ),
+    ),
+  )
+  task.launch_and_return_error() catch {
+    _ => return
+  }
+  task.wait_until_exit()
+}
+
+///|
 pub fn login_is_enabled() -> Bool {
-  cc_ma_login_is_enabled() != 0
+  @Foundation.NSFileManager::default_manager().file_exists_at_path(
+    launch_agent_path(),
+  )
 }
 
 ///|
 pub fn login_set_enabled(on : Bool) -> Bool {
-  cc_ma_login_set_enabled(if on { 1 } else { 0 }) != 0
+  let path = launch_agent_path()
+  let fm = @Foundation.NSFileManager::default_manager()
+  if !on {
+    run_launchctl(["unload", path])
+    try fm.remove_item_at_path(path) catch {
+      _ => ()
+    }
+    return true
+  }
+  let dir = "\{@Foundation.ns_home_directory()}/Library/LaunchAgents"
+  try
+    fm.create_directory_at_path_with_intermediate_directories(dir, true)
+  catch {
+    _ => ()
+  }
+  let exe = launch_executable_path()
+  let plist =
+    $|<?xml version="1.0" encoding="UTF-8"?>
+    $|<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+    $|<plist version="1.0">
+    $|<dict>
+    $|  <key>Label</key>
+    $|  <string>app.macaudiofixer</string>
+    $|  <key>ProgramArguments</key>
+    $|  <array>
+    $|    <string>\{exe}</string>
+    $|  </array>
+    $|  <key>RunAtLoad</key>
+    $|  <true/>
+    $|</dict>
+    $|</plist>
+    $|
+  let data = @Foundation.NSData::from_bytes(@utf8.encode(plist))
+  if !data.write_to_file(path) {
+    return false
+  }
+  run_launchctl(["load", "-w", path])
+  true
 }
