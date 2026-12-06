@@ -1,838 +1,666 @@
 ///|
-/// Pure `UiNative` view for the Audio Priority Popover, styled as a studio
-/// rack: VFD glass readout, hardware channel keys, a recessed priority rack,
-/// and a quiet utility strip.
+/// Pure `UiNative` view for the redesigned single-card event-timeline popover
+/// (`events.html` `renderC3`). Built exclusively from portable `UiNative`
+/// primitives (`zstack`, `hstack`, `vstack`, `label`, `pressable`, `pan`,
+/// `on_hover`) so `ui` remains `supported_targets = "native+js"`.
 
 ///|
-priv enum ChannelStatus {
-  Active
-  Holding
-  Paused
-  AllBlocked
-  NoSignal
-}
-
-///|
-fn channel_status(world : @core.World, ch : @core.Channel) -> ChannelStatus {
-  let st = world.channel(ch)
-  if world.paused {
-    Paused
-  } else if st.is_all_connected_blocked() {
-    AllBlocked
-  } else if st.hold_device_name() is Some(_) {
-    Holding
-  } else if st.active_device() is Some(_) {
-    Active
-  } else {
-    NoSignal
-  }
-}
-
-///|
-fn ChannelStatus::label(self : ChannelStatus) -> String {
-  match self {
-    Active => "ACTIVE"
-    Holding => "HOLDING"
-    Paused => "PAUSED"
-    AllBlocked => "ALL BLOCKED"
-    NoSignal => "NO SIGNAL"
-  }
-}
-
-///|
-fn ChannelStatus::led_hex(self : ChannelStatus) -> String {
-  match self {
-    Active => phosphor
-    Holding | Paused | AllBlocked => accent_amber
-    NoSignal => led_off
-  }
-}
-
-///|
-fn ChannelStatus::token(self : ChannelStatus) -> @UiNative.ColorToken {
-  match self {
-    Active => Teal
-    Holding | Paused | AllBlocked => Orange
-    NoSignal => Tertiary
-  }
-}
-
-///|
-fn readout_name(st : @core.ChannelState) -> String {
-  match st.active_device() {
-    Some(d) => d.name
-    None => "—"
-  }
-}
-
-///|
-/// VFD glass window: selected channel's status + active device, the other
-/// channel's active device, and the blocked count — all at a glance.
-fn vfd_readout(world : @core.World) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
-  let ch = world.active_channel
-  let other = ch.other()
-  let st = world.channel(ch)
-  let status = channel_status(world, ch)
-  let transport = match st.active_device() {
-    Some(d) if !d.transport.label().is_empty() =>
-      " · \{d.transport.label().to_upper()}"
-    _ => ""
-  }
-  let blocked_n = st.blocked.length()
-  let top_line = @UiNative.hstack(height=13.0, spacing=6.0, align=Center, [
-    status_dot(status.led_hex(), size=5.0),
-    mono_text(
-      "\{status.label()}\{transport}",
-      9.0,
-      status.token(),
-      weight=Medium,
-      testid="readout-status",
-    ),
-    @UiNative.spacer(grow=true),
-    mono_text(other.short_label().to_upper(), 9.0, Tertiary, weight=Medium),
-    ink_text(
-      truncate_label(readout_name(world.channel(other)), 24),
-      10.5,
-      phosphor_dim,
-      weight=Medium,
-      testid="channel-active-\{other.key()}",
-    ),
-  ])
-  let main_line = @UiNative.hstack(height=22.0, spacing=8.0, align=Center, [
-    ink_text(
-      truncate_label(readout_name(st), 24),
-      16.0,
-      if status is NoSignal {
-        ink_muted
-      } else {
-        phosphor
-      },
-      weight=Semibold,
-      grow=true,
-      flex_shrink=1.0,
-      testid="channel-active-\{ch.key()}",
-    ),
-    if blocked_n > 0 {
-      mono_text("\{blocked_n} BLOCKED", 9.0, Orange, weight=Medium)
-    } else {
-      mono_text("", 9.0, Tertiary)
-    },
-  ])
-  @UiNative.vstack(
-    height=readout_height,
-    class="bg-[#0B1013] rounded-[9px] border border-[#5CE8F51F]",
-    testid="vfd-readout",
-    [
-      bevel_edge(bevel_shadow, inset=9.0),
-      @UiNative.vstack(
-        grow=true,
-        spacing=4.0,
-        justify=Center,
-        padding=@UiNative.Insets::make(left=12.0, right=12.0),
-        [top_line, main_line],
-      ),
-    ],
-  )
-}
-
-///|
-fn channel_key(
-  world : @core.World,
-  ch : @core.Channel,
-) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
-  let selected = world.active_channel == ch
-  let led = if selected {
-    channel_status(world, ch).led_hex()
-  } else {
-    match channel_status(world, ch) {
-      Active | NoSignal => led_off
-      s => s.led_hex()
+/// Footer status line matching `footText` in `events.html`.
+pub fn footer_text(m : PopoverModel) -> String {
+  if m.hovered is Some((ch, uid)) {
+    let st = m.world.channel(ch)
+    let name = match find_entry(st, uid) {
+      Some(e) => e.name
+      None => uid
     }
+    if st.is_uid_blocked(uid) {
+      return "Click to unblock \{name}"
+    }
+    if st.connected_by_uid(uid) is None {
+      return "\{name} is offline · drag to reorder, or down to block"
+    }
+    let live = active_uid_for(st, st.ranked)
+    if live == Some(uid) && st.hold_uid == Some(uid) {
+      return "Holding \{name} · click to go back to auto"
+    }
+    if live == Some(uid) {
+      return "\{name} is live · drag to reorder, or down to block"
+    }
+    return "Click to use \{name} now · drag to reorder"
   }
-  let plate = if selected {
-    "bg-[#111417] rounded-[7px] border border-[#5CE8F538]"
-  } else {
-    "bg-[#2A2E34] rounded-[7px] border border-[#FFFFFF12]"
+  if m.world.paused {
+    return "Paused · right-click menu bar icon to resume"
   }
-  let key = @UiNative.vstack(height=selector_height, grow=true, class=plate, [
-    bevel_edge(if selected { bevel_shadow } else { bevel_highlight }),
-    @UiNative.hstack(grow=true, spacing=7.0, align=Center, justify=Center, [
-      status_dot(led, size=5.0),
-      mono_text(
-        ch.label().to_upper(),
-        10.0,
-        if selected {
-          Teal
-        } else {
-          Secondary
-        },
-        weight=Semibold,
-        testid="channel-title-\{ch.key()}",
+  match @core.latest_takeover(m.world.history, m.now_ms) {
+    Some(ev) => {
+      let target = match ev.channel {
+        Input => "mic"
+        Output => "output"
+      }
+      let when = format_clock_time(
+        ev.time_ms,
+        m.now_ms,
+        tz_offset_min=m.tz_offset_min,
+      )
+      "Kept \{ev.device_name} from taking the \{target} at \{when}"
+    }
+    None => "Everything is on auto"
+  }
+}
+
+///|
+/// Dashed drop-to-block slot rendered using pure `UiNative` micro-rects inside
+/// a `ZStack` (exact match to `stroke-dasharray="3 3"` without ObjC).
+fn drop_to_block_slot(
+  ch : @core.Channel,
+  top_y : Double,
+  active : Bool,
+) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
+  let w = 339.0
+  let h = 20.0
+  let dash_hex = if active { accent_red_soft } else { drop_border_idle }
+  let text_hex = if active { accent_red } else { ink_muted }
+  let kids : Array[@Ui.ViewNode[PopoverMsg, @Ui.NoEnv]] = []
+
+  // Top and bottom dashed edges (3pt dash, 3pt gap, symmetric 3pt corner inset).
+  let mut x = 3.0
+  while x + 3.0 <= w - 3.0 {
+    kids.push(
+      @UiNative.vstack(
+        width=3.0,
+        height=1.0,
+        class="\{abs_pos(x, 0.0)} bg-[\{dash_hex}]",
+        [],
       ),
-    ]),
-  ])
-  @UiNative.pressable(
-    on_press=SelectChannel(ch),
-    grow=true,
-    testid="channel-tab-\{ch.key()}",
-    [key],
-  )
-}
+    )
+    kids.push(
+      @UiNative.vstack(
+        width=3.0,
+        height=1.0,
+        class="\{abs_pos(x, h - 1.0)} bg-[\{dash_hex}]",
+        [],
+      ),
+    )
+    x += 6.0
+  }
+  // Left and right dashed edges.
+  let mut y = 3.0
+  while y + 3.0 <= h - 3.0 {
+    kids.push(
+      @UiNative.vstack(
+        width=1.0,
+        height=3.0,
+        class="\{abs_pos(0.0, y)} bg-[\{dash_hex}]",
+        [],
+      ),
+    )
+    kids.push(
+      @UiNative.vstack(
+        width=1.0,
+        height=3.0,
+        class="\{abs_pos(w - 1.0, y)} bg-[\{dash_hex}]",
+        [],
+      ),
+    )
+    y += 6.0
+  }
 
-///|
-fn channel_switcher(world : @core.World) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
-  @UiNative.hstack(
-    spacing=6.0,
-    height=selector_height,
-    testid="channel-switcher",
-    [channel_key(world, Input), channel_key(world, Output)],
-  )
-}
-
-///|
-fn mini_pill_button(
-  label : String,
-  on_press : PopoverMsg,
-  testid : String,
-  primary~ : Bool = false,
-) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
-  let plate = if primary {
-    "bg-[#353A41] rounded-[5px] border border-[#FFFFFF1C]"
+  if active {
+    kids.push(
+      placed_box(
+        14.0,
+        2.0,
+        92.0,
+        h - 4.0,
+        justify=Start,
+        extra_class="bg-[\{card_bg}] rounded-[4px]",
+        [ink_text("Drop to block", 11.0, text_hex, weight=Medium)],
+      ),
+    )
   } else {
-    "bg-[#2A2E34] rounded-[5px] border border-[#FFFFFF10]"
+    kids.push(
+      placed_box(0.0, 0.0, w, h, justify=Center, [
+        ink_text("Drop to block", 11.0, text_hex, weight=Medium),
+      ]),
+    )
   }
-  @UiNative.pressable(on_press~, testid~, [
-    @UiNative.hstack(
-      height=22.0,
-      align=Center,
-      justify=Center,
-      padding=@UiNative.Insets::make(left=8.0, right=8.0),
-      class=plate,
-      [
-        ink_text(
-          label,
-          11.0,
-          if primary {
-            ink_primary
-          } else {
-            ink_secondary
-          },
-          weight=Medium,
-        ),
-      ],
-    ),
-  ])
-}
-
-///|
-/// Amber annunciator strip for states that need an action.
-fn annunciator(
-  text : String,
-  testid : String,
-  buttons : Array[@Ui.ViewNode[PopoverMsg, @Ui.NoEnv]],
-) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
-  let kids : Array[@Ui.ViewNode[PopoverMsg, @Ui.NoEnv]] = [
-    status_dot(accent_amber, size=5.0),
-    ink_text(text, 11.5, ink_primary, weight=Medium, grow=true, flex_shrink=1.0),
-  ]
-  for b in buttons {
-    kids.push(b)
-  }
-  @UiNative.hstack(
-    height=banner_height,
-    spacing=6.0,
-    align=Center,
-    padding=@UiNative.Insets::make(left=11.0, right=6.0),
-    class="bg-[#F5A6230B] rounded-[8px] border border-[#F5A6232E]",
-    testid~,
+  @UiNative.zstack(
+    width=w,
+    height=h,
+    class=abs_pos(10.0, top_y + 3.0),
+    key="drop-slot-\{ch.key()}",
+    testid="drop-to-block-\{ch.key()}",
     kids,
   )
 }
 
 ///|
-fn status_banner(world : @core.World) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv]? {
-  let ch = world.active_channel
-  let st = world.active_state()
-  if st.is_all_connected_blocked() {
-    return Some(
-      annunciator(
-        "All \{ch.label().to_lower()}s blocked",
-        "banner-all-blocked",
-        [
-          mini_pill_button(
-            "Unblock…",
-            ToggleBlockedTray,
-            "banner-unblock",
-            primary=true,
-          ),
-        ],
-      ),
-    )
-  }
-  if st.hold_device_name() is Some(name) {
-    let hold_uid = st.hold_uid.unwrap_or("")
-    return Some(
-      annunciator("Holding \{truncate_label(name, 16)}", "banner-hold", [
-        mini_pill_button("Make #1", MoveToTop(ch, hold_uid), "banner-make-top"),
-        mini_pill_button("Auto", ClearHold(ch), "banner-auto", primary=true),
-      ]),
-    )
-  }
-  None
-}
-
-///|
-/// Inline rack action, milled into the row: a darker recess, no raised chrome.
-fn icon_btn(
-  glyph : String,
-  on_press : PopoverMsg,
-  testid : String,
-  ink~ : String = ink_secondary,
-  tooltip? : String,
-) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
-  @UiNative.pressable(on_press~, testid~, tooltip?, [
-    @UiNative.hstack(
-      width=22.0,
-      height=22.0,
-      align=Center,
-      justify=Center,
-      class="bg-[#00000033] rounded-[5px] border border-[#FFFFFF08]",
-      [ink_text(glyph, 11.0, ink, weight=Semibold)],
-    ),
-  ])
-}
-
-///|
-fn drop_slot(
-  slot_idx : Int32,
-  active : Bool,
-) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
-  let bar_class = if active {
-    "bg-[\{phosphor}] rounded-[1px]"
-  } else {
-    "bg-[#00000000]"
-  }
-  @UiNative.vstack(
-    height=drop_slot_height,
-    justify=Center,
-    padding=@UiNative.Insets::make(left=8.0, right=8.0),
-    testid="drop-slot-\{slot_idx}",
-    [@UiNative.vstack(height=2.0, class=bar_class, [])],
-  )
-}
-
-///|
-fn device_subtitle(
-  conn : @core.ConnectedDevice?,
-  is_active : Bool,
-  is_held : Bool,
-) -> (String, @UiNative.ColorToken) {
-  match conn {
-    None => ("OFFLINE", Tertiary)
-    Some(d) => {
-      let tr = d.transport.label().to_upper()
-      let tr_suffix = if tr.is_empty() { "" } else { " · \{tr}" }
-      if is_held {
-        ("HOLDING\{tr_suffix}", Orange)
-      } else if is_active {
-        ("ACTIVE\{tr_suffix}", Teal)
-      } else if tr.is_empty() {
-        ("STANDBY", Tertiary)
-      } else {
-        (tr, Tertiary)
-      }
-    }
-  }
-}
-
-///|
-fn ranked_row(
-  m : PopoverModel,
+fn section_header_nodes(
+  world : @core.World,
   ch : @core.Channel,
-  st : @core.ChannelState,
-  idx : Int32,
-  total : Int32,
-  entry : @core.RankedEntry,
-) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
-  let conn = st.connected_by_uid(entry.uid)
-  let is_connected = conn is Some(_)
-  let is_active = match conn {
-    Some(d) => d.id == st.current_default_id && st.current_default_id != 0U
-    None => false
-  }
-  let is_held = match st.hold_uid {
-    Some(h) => h == entry.uid && is_connected
-    None => false
-  }
-  let is_dragging = match m.drag_uid {
-    Some(u) => u == entry.uid
-    None => false
-  }
-  let is_hovered = match m.hovered_uid {
-    Some(u) => u == entry.uid
-    None => false
-  }
-  let is_selected = m.selected_index == idx
-
-  let plate = if is_dragging {
-    "bg-[#262B31] rounded-[7px] border border-[#5CE8F573]"
-  } else if is_held {
-    "bg-[#201F1C] rounded-[7px] border border-[#F5A62338]"
-  } else if is_active {
-    "bg-[#17232A] rounded-[7px] border border-[#5CE8F524]"
-  } else if !is_connected {
-    "bg-[#16181C] rounded-[7px] border border-[#FFFFFF06]"
-  } else if is_hovered || is_selected {
-    "bg-[#22262B] rounded-[7px] border border-[#FFFFFF10]"
-  } else {
-    "bg-[#1C1F24] rounded-[7px] border border-[#FFFFFF0A]"
-  }
-
-  // Edge glow + LED: phosphor for the live device, amber for a hold.
-  let signal_hex = if is_held {
-    Some(accent_amber)
-  } else if is_active {
-    Some(phosphor)
-  } else {
-    None
-  }
-  let led_hex = match signal_hex {
-    Some(h) => h
-    None => if is_connected { "#4A5058" } else { "#2A2E34" }
-  }
-  let edge_class = match signal_hex {
-    Some(h) => "bg-[\{h}] rounded-[1px]"
-    None => "bg-[#00000000]"
-  }
-
-  let name_ink = if !is_connected {
-    ink_tertiary
-  } else if signal_hex is Some(_) {
-    ink_primary
-  } else {
-    "#D3D8DD"
-  }
-  let (sub_text, sub_token) = device_subtitle(conn, is_active, is_held)
-
-  let left_body = @UiNative.hstack(
-    spacing=8.0,
-    align=Center,
-    grow=true,
-    flex_shrink=1.0,
-    [
-      ink_text(
-        "⋮⋮",
-        10.0,
-        if is_dragging || is_hovered {
-          ink_tertiary
-        } else {
-          "#41474E"
-        },
-        weight=Medium,
-      ),
-      @UiNative.hstack(width=16.0, justify=Center, [
-        mono_text(
-          if idx + 1 < 10 {
-            "0\{idx + 1}"
-          } else {
-            "\{idx + 1}"
-          },
-          10.0,
-          if signal_hex is Some(_) {
-            Primary
-          } else {
-            Tertiary
-          },
-          weight=Medium,
-          testid="row-rank-\{idx}",
-        ),
-      ]),
-      status_dot(led_hex, size=6.0),
-      @UiNative.vstack(spacing=2.0, grow=true, flex_shrink=1.0, [
-        ink_text(
-          truncate_label(entry.name, 22),
-          12.5,
-          name_ink,
-          weight=if signal_hex is Some(_) { Semibold } else { Medium },
-          testid="row-name-\{idx}",
-        ),
-        mono_text(sub_text, 8.5, sub_token, weight=Medium),
-      ]),
-    ],
-  )
-
-  let clickable_left = if is_connected {
-    @UiNative.pressable(
-      on_press=HoldDevice(ch, entry.uid),
-      grow=true,
-      testid="row-pick-\{idx}",
-      tooltip="Use temporarily",
-      [left_body],
-    )
-  } else {
-    @UiNative.hstack(grow=true, testid="row-offline-\{idx}", [left_body])
-  }
-
-  let btn_ink = if is_hovered || is_selected {
-    ink_secondary
-  } else {
-    ink_tertiary
-  }
-  let actions : Array[@Ui.ViewNode[PopoverMsg, @Ui.NoEnv]] = []
-  if idx > 0 {
-    actions.push(
-      icon_btn(
-        "⤒",
-        MoveToTop(ch, entry.uid),
-        "row-top-\{idx}",
-        ink=btn_ink,
-        tooltip="Make #1",
-      ),
-    )
-    actions.push(
-      icon_btn(
-        "↑",
-        MoveUp(ch, entry.uid),
-        "row-up-\{idx}",
-        ink=btn_ink,
-        tooltip="Move up",
-      ),
-    )
-  }
-  if idx + 1 < total {
-    actions.push(
-      icon_btn(
-        "↓",
-        MoveDown(ch, entry.uid),
-        "row-down-\{idx}",
-        ink=btn_ink,
-        tooltip="Move down",
-      ),
-    )
-  }
-  actions.push(
-    icon_btn(
-      "⊘",
-      BlockDevice(ch, entry.uid),
-      "row-block-\{idx}",
-      ink=ink_tertiary,
-      tooltip="Block",
+  sec : SectionLayout,
+  active_uid : String?,
+  out : Array[@Ui.ViewNode[PopoverMsg, @Ui.NoEnv]],
+) -> Unit {
+  let st = world.channel(ch)
+  out.push(
+    placed_box(
+      name_x,
+      sec.head_y + 7.0,
+      100.0,
+      16.0,
+      justify=Start,
+      key="head-\{ch.key()}",
+      testid="section-header-\{ch.key()}",
+      [ink_text(ch.label(), 12.0, ink_tertiary, weight=Medium)],
     ),
   )
-  if !is_connected {
-    actions.push(
-      icon_btn(
-        "×",
-        ForgetDevice(ch, entry.uid),
-        "row-forget-\{idx}",
-        ink=ink_tertiary,
-        tooltip="Forget",
-      ),
-    )
+  let is_held = match (st.hold_uid, active_uid) {
+    (Some(h), Some(a)) => h == a
+    _ => false
   }
-
-  @UiNative.vstack(height=row_height, class=plate, testid="ranked-row-\{idx}", [
-    bevel_edge(
-      if is_connected {
-        bevel_highlight
-      } else {
-        "#FFFFFF06"
-      },
-      inset=7.0,
-    ),
-    @UiNative.hstack(
-      grow=true,
-      spacing=6.0,
-      align=Center,
-      padding=@UiNative.Insets::make(left=3.0, right=7.0),
+  if is_held {
+    let pill = @UiNative.pressable(
+      on_press=ClearHold(ch),
+      width=84.0,
+      height=19.0,
+      testid="back-to-auto-\{ch.key()}",
       [
-        @UiNative.vstack(width=2.0, height=20.0, class=edge_class, []),
-        clickable_left,
-        @UiNative.hstack(spacing=3.0, align=Center, actions),
+        @UiNative.hstack(
+          width=84.0,
+          height=19.0,
+          align=Center,
+          justify=Center,
+          class="bg-[\{amber_pill_bg}] rounded-[9.5px]",
+          [ink_text("Back to auto", 11.0, accent_amber, weight=Medium)],
+        ),
       ],
-    ),
-  ])
+    )
+    out.push(
+      @UiNative.hstack(
+        width=84.0,
+        height=19.0,
+        align=Center,
+        justify=Center,
+        class=abs_pos(260.0, sec.head_y + 5.5),
+        key="hold-pill-\{ch.key()}",
+        [pill],
+      ),
+    )
+  }
 }
 
 ///|
-fn blocked_tray(world : @core.World) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv]? {
-  let ch = world.active_channel
-  let st = world.active_state()
-  guard !st.blocked.is_empty() else { return None }
-  let nodes : Array[@Ui.ViewNode[PopoverMsg, @Ui.NoEnv]] = [
-    @UiNative.vstack(height=6.0, key="blocked-top-gap", []),
-    @UiNative.vstack(height=1.0, class=hairline_class, key="blocked-hairline", []),
-    @UiNative.vstack(height=4.0, key="blocked-head-gap", []),
-  ]
-  let chevron = if world.blocked_expanded { "▾" } else { "▸" }
-  nodes.push(
-    @UiNative.hstack(
-      height=blocked_header_height,
-      align=Center,
-      key="blocked-header",
-      [
-        @UiNative.pressable(
-          on_press=ToggleBlockedTray,
-          grow=true,
-          testid="blocked-toggle",
-          [
-            @UiNative.hstack(
-              height=blocked_header_height,
-              spacing=6.0,
-              align=Center,
-              grow=true,
-              padding=@UiNative.Insets::make(left=4.0, right=4.0),
-              [
-                ink_text(chevron, 13.0, ink_secondary, weight=Medium),
-                mono_text("BLOCKED", 9.5, Secondary, weight=Medium),
-                mono_text(
-                  "\{st.blocked.length()}",
-                  9.5,
-                  Orange,
-                  weight=Semibold,
-                ),
-                @UiNative.spacer(grow=true),
-              ],
-            ),
-          ],
-        ),
-      ],
+fn time_axis_nodes(
+  tl : TimelineLayout,
+  axis_y : Double,
+  out : Array[@Ui.ViewNode[PopoverMsg, @Ui.NoEnv]],
+) -> Unit {
+  let h = 13.0
+  for i in 0..<tl.breaks.length() {
+    let b = tl.breaks[i]
+    out.push(
+      placed_box(
+        track_x0 + b.x - 24.0,
+        axis_y,
+        48.0,
+        h,
+        justify=Center,
+        key="axis-break-\{i}",
+        testid="axis-break-\{i}",
+        [mono_text("⋯\{b.label}", 9.0, Tertiary, weight=Medium)],
+      ),
+    )
+  }
+  for i in 0..<tl.labels.length() {
+    let l = tl.labels[i]
+    let (left, w, just) = match l.anchor {
+      Start => (track_x0 + l.x, 148.0, @UiNative.Justify::Start)
+      Middle => (track_x0 + l.x - 32.0, 64.0, @UiNative.Justify::Center)
+      End => (track_x0 + l.x - 64.0, 64.0, @UiNative.Justify::End)
+    }
+    out.push(
+      placed_box(
+        left,
+        axis_y,
+        w,
+        h,
+        justify=just,
+        key="axis-label-\{i}",
+        testid="axis-label-\{i}",
+        [mono_text(l.text, 9.0, Tertiary, weight=Medium)],
+      ),
+    )
+  }
+  out.push(
+    placed_box(
+      track_x1 - 36.0,
+      axis_y,
+      36.0,
+      h,
+      justify=End,
+      key="axis-now",
+      testid="axis-now",
+      [mono_text("NOW", 9.0, Tertiary, weight=Medium)],
     ),
   )
+}
 
-  if world.blocked_expanded {
-    let rows : Array[@Ui.ViewNode[PopoverMsg, @Ui.NoEnv]] = []
-    for i in 0..<st.blocked.length() {
-      let b = st.blocked[i]
-      let offline = st.connected_by_uid(b.uid) is None
-      let right_btns : Array[@Ui.ViewNode[PopoverMsg, @Ui.NoEnv]] = [
-        mini_pill_button(
-          "Unblock",
-          UnblockDevice(ch, b.uid),
-          "blocked-unblock-\{i}",
+///|
+fn device_row_node(
+  m : PopoverModel,
+  tl : TimelineLayout,
+  ch : @core.Channel,
+  entry : @core.RankedEntry,
+  row_top : Double,
+  mode : RowZone,
+  rank_idx : Int32,
+  live_uid : String?,
+  next_uid : String?,
+  card_h : Double,
+) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
+  let st = m.world.channel(ch)
+  let is_dragging = match m.drag {
+    Some(d) => d.channel == ch && d.uid == entry.uid
+    None => false
+  }
+  let is_hovered = m.hovered == Some((ch, entry.uid))
+  let visual_blocked = mode == Block ||
+    (match m.drag {
+      Some(d) => d.channel == ch && d.uid == entry.uid && d.target_zone == Block
+      None => false
+    })
+  let hh = if visual_blocked { blocked_row_h } else { ranked_row_h }
+  let cy = hh * 0.5
+  let top = match m.drag {
+    Some(d) if d.channel == ch && d.uid == entry.uid =>
+      (d.pointer_y - cy).max(top_pad).min(card_h - hh)
+    _ => row_top
+  }
+
+  let is_connected = st.connected_by_uid(entry.uid) is Some(_)
+  let is_live = !visual_blocked && live_uid == Some(entry.uid)
+  let is_held = is_live && st.hold_uid == Some(entry.uid)
+  let is_next = !visual_blocked && !is_live && next_uid == Some(entry.uid)
+
+  let kids : Array[@Ui.ViewNode[PopoverMsg, @Ui.NoEnv]] = []
+
+  // Row hover / drag highlight plate.
+  if is_dragging || is_hovered {
+    let bg = if is_dragging { row_drag_bg } else { row_hover_bg }
+    kids.push(
+      @UiNative.vstack(
+        width=344.0,
+        height=hh - 2.0,
+        class="\{abs_pos(8.0, 1.0)} bg-[\{bg}] rounded-[7px]",
+        [],
+      ),
+    )
+  }
+
+  // History track segments (or steady fallback when no history events exist yet).
+  let segs = tl.segments_for(ch, entry.uid)
+  let render_segs : Array[TrackSegment] = if m.world.history.is_empty() &&
+    is_connected {
+    let k : SegmentKind = if is_held {
+      Hold
+    } else if is_live {
+      Live
+    } else {
+      Connected
+    }
+    [{ channel: ch, device_uid: entry.uid, x0: 0.0, x1: track_width, kind: k, }]
+  } else {
+    segs
+  }
+  for seg in render_segs {
+    let sx0 = track_x0 + seg.x0
+    let sw = (seg.x1 - seg.x0).max(1.0)
+    if visual_blocked || seg.kind == Connected {
+      let col = if visual_blocked { track_blocked } else { track_connected }
+      kids.push(
+        @UiNative.vstack(
+          width=sw,
+          height=1.0,
+          class="\{abs_pos(sx0, cy - 0.5)} bg-[\{col}]",
+          [],
         ),
-      ]
-      if offline {
-        right_btns.push(
-          icon_btn(
-            "×",
-            ForgetDevice(ch, b.uid),
-            "blocked-forget-\{i}",
-            ink=ink_tertiary,
-            tooltip="Forget",
-          ),
-        )
-      }
-      rows.push(
-        @UiNative.hstack(
-          height=blocked_row_height,
-          spacing=8.0,
-          align=Center,
-          padding=@UiNative.Insets::make(left=10.0, right=6.0),
-          class="bg-[#131518] rounded-[7px] border border-[#FFFFFF0A]",
-          key="blocked-item-\{b.uid}",
-          testid="blocked-row-\{i}",
-          [
-            status_dot(accent_amber, size=5.0),
-            ink_text(
-              truncate_label(b.name, 22),
-              12.0,
-              ink_tertiary,
-              grow=true,
-              flex_shrink=1.0,
-            ),
-            if offline {
-              mono_text("OFFLINE", 8.5, Tertiary, weight=Medium)
-            } else {
-              mono_text("", 8.5, Tertiary)
-            },
-            @UiNative.hstack(spacing=4.0, align=Center, right_btns),
-          ],
+      )
+    } else {
+      let col = if seg.kind == Hold { accent_amber } else { phosphor }
+      kids.push(
+        @UiNative.vstack(
+          width=sw.max(4.0),
+          height=6.0,
+          class="\{abs_pos(sx0, cy - 3.0)} bg-[\{col}] rounded-[3px]",
+          [],
         ),
       )
     }
-    nodes.push(@UiNative.vstack(height=4.0, key="blocked-list-top", []))
-    nodes.push(
-      @UiNative.vstack(spacing=blocked_row_gap, key="blocked-list", rows),
-    )
-    nodes.push(@UiNative.vstack(height=4.0, key="blocked-list-bot", []))
   }
-  Some(@UiNative.vstack(spacing=0.0, key="blocked-section", nodes))
-}
 
-///|
-fn footer_bar(world : @core.World) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
-  if world.undo is Some(u) {
-    return @UiNative.hstack(
-      height=footer_height,
-      spacing=8.0,
-      align=Center,
-      padding=@UiNative.Insets::make(left=4.0),
-      testid="popover-footer",
-      [
-        ink_text(
-          truncate_label(u.label, 38),
-          11.0,
-          ink_secondary,
-          grow=true,
-          flex_shrink=1.0,
-          testid="undo-label",
-        ),
-        mini_pill_button("Undo", Undo, "footer-undo", primary=true),
-      ],
+  // Takeover attempt markers (red up-triangle on row; ×N badge placed on card
+  // canvas so it never needs negative top or risks row clipping).
+  let attempts = tl.attempts_for(ch, entry.uid)
+  for c in attempts {
+    let ax = track_x0 + c.x
+    kids.push(
+      placed_box(
+        ax - 6.0,
+        cy - 6.0,
+        12.0,
+        12.0,
+        justify=Center,
+        testid="attempt-\{ch.key()}-\{entry.uid}",
+        [ink_text("▲", 9.0, accent_red, weight=Medium)],
+      ),
     )
   }
 
-  let left : @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] = if !world.status_notice.is_empty() {
-    ink_text(
-      truncate_label(world.status_notice, 36),
-      11.0,
-      ink_tertiary,
-      grow=true,
-      flex_shrink=1.0,
-      testid="footer-status",
+  // NOW-edge marker at x = track_x1 (190pt).
+  if visual_blocked {
+    kids.push(
+      placed_box(
+        track_x1 - 7.0,
+        cy - 7.0,
+        14.0,
+        14.0,
+        justify=Center,
+        testid="marker-blocked-\{ch.key()}-\{entry.uid}",
+        [ink_text("⊘", 11.0, ink_muted, weight=Regular)],
+      ),
     )
+  } else if is_live {
+    let dot_hex = if is_held { accent_amber } else { phosphor }
+    kids.push(
+      @UiNative.vstack(
+        width=10.0,
+        height=10.0,
+        class="\{abs_pos(track_x1 - 5.0, cy - 5.0)} bg-[\{dot_hex}] rounded-[5px]",
+        testid="marker-live-\{ch.key()}-\{entry.uid}",
+        [],
+      ),
+    )
+  } else if is_next {
+    kids.push(
+      @UiNative.vstack(
+        width=9.0,
+        height=9.0,
+        class="\{abs_pos(track_x1 - 4.5, cy - 4.5)} bg-[\{card_bg}] rounded-[4.5px] border-[1.3px] border-[\{phosphor_ring}]",
+        testid="marker-next-\{ch.key()}-\{entry.uid}",
+        [],
+      ),
+    )
+  }
+
+  // Device name (x = 206, 13pt Geist, weight 500 if live else 400).
+  let name_ink = if visual_blocked {
+    ink_tertiary
+  } else if is_live {
+    ink_primary
+  } else if is_connected {
+    ink_secondary
   } else {
-    @UiNative.spacer(grow=true)
+    ink_muted
   }
-
-  let pause_pill = mini_pill_button(
-    if world.paused {
-      "Resume"
-    } else {
-      "Pause"
-    },
-    TogglePaused,
-    "footer-pause",
-    primary=world.paused,
+  kids.push(
+    placed_box(name_x, cy - 8.5, 128.0, 17.0, justify=Start, [
+      ink_text(
+        truncate_label(entry.name, 17),
+        13.0,
+        name_ink,
+        weight=if is_live { Medium } else { Regular },
+        testid="row-name-\{ch.key()}-\{entry.uid}",
+      ),
+    ]),
   )
 
-  let quit_btn = @UiNative.pressable(on_press=Quit, testid="footer-quit", [
-    @UiNative.hstack(
-      height=22.0,
-      align=Center,
-      padding=@UiNative.Insets::make(left=6.0, right=4.0),
-      [ink_text("Quit", 11.0, ink_muted, weight=Medium)],
-    ),
-  ])
+  // Right-aligned muted rank number (ranked rows only).
+  if !visual_blocked {
+    kids.push(
+      placed_box(rank_right_x - 22.0, cy - 6.5, 22.0, 13.0, justify=End, [
+        mono_text(
+          "\{rank_idx + 1}",
+          9.0,
+          Tertiary,
+          weight=Medium,
+          testid="row-rank-\{ch.key()}-\{entry.uid}",
+        ),
+      ]),
+    )
+  }
 
-  @UiNative.hstack(
-    height=footer_height,
-    spacing=6.0,
-    align=Center,
-    padding=@UiNative.Insets::make(left=4.0),
-    testid="popover-footer",
-    [left, pause_pill, quit_btn],
+  let row_box = @UiNative.zstack(
+    width=popover_width,
+    height=hh,
+    class=abs_pos(0.0, top),
+    key="row-\{ch.key()}-\{entry.uid}",
+    testid="row-\{ch.key()}-\{entry.uid}",
+    kids,
+  )
+  let with_hover = @UiNative.on_hover(row_box, fn(entered) {
+    if entered {
+      SetHover(Some((ch, entry.uid)))
+    } else {
+      SetHover(None)
+    }
+  })
+  let from_idx = match mode {
+    Rank => rank_idx
+    Block => 0
+  }
+  @UiNative.pan(
+    with_hover,
+    threshold=4.0,
+    axis=Vertical,
+    on_move=fn(g) {
+      let py = row_top + cy + g.dy
+      let (tz, ti) = drag_target_at_y(m.world, ch, mode, py)
+      DragMove({
+        channel: ch,
+        uid: entry.uid,
+        from_zone: mode,
+        from_index: from_idx,
+        pointer_y: py,
+        target_zone: tz,
+        target_index: ti,
+      })
+    },
+    on_end=fn(_g) { DragEnd },
+    on_cancel=fn(_g) { DragCancel },
   )
 }
 
 ///|
 pub fn popover_view(m : PopoverModel) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
   let w = m.world
-  let ch = w.active_channel
-  let st = w.active_state()
-
-  let kids : Array[@Ui.ViewNode[PopoverMsg, @Ui.NoEnv]] = []
-  kids.push(
-    @UiNative.vstack(spacing=0.0, key="vfd-section", [
-      vfd_readout(w),
-      @UiNative.vstack(height=readout_gap, []),
-      channel_switcher(w),
-      @UiNative.vstack(height=selector_gap, []),
-    ]),
+  let lay = compute_layout(w, m.drag, committed=false)
+  let tl = timeline_layout(
+    w.history,
+    m.now_ms,
+    track_width,
+    tz_offset_min=m.tz_offset_min,
   )
 
-  if status_banner(w) is Some(banner) {
-    kids.push(
-      @UiNative.vstack(spacing=0.0, key="banner-section", [
-        banner,
-        @UiNative.vstack(height=banner_gap, []),
+  let (in_ranked, in_blocked) = preview_lists(w, Input, m.drag)
+  let (out_ranked, out_blocked) = preview_lists(w, Output, m.drag)
+  let in_live = active_uid_for(w.input, in_ranked)
+  let out_live = active_uid_for(w.output, out_ranked)
+  let in_next = next_fallback_uid(w.input, in_ranked, in_live)
+  let out_next = next_fallback_uid(w.output, out_ranked, out_live)
+
+  let children : Array[@Ui.ViewNode[PopoverMsg, @Ui.NoEnv]] = []
+
+  // Section headers + optional amber "Back to auto" pills.
+  section_header_nodes(w, Input, lay.input, in_live, children)
+  section_header_nodes(w, Output, lay.output, out_live, children)
+
+  // Optional dashed "Drop to block" slots while dragging in a section with no blocked rows.
+  if lay.input.drop_slot_y is Some(dy) {
+    let active = match m.drag {
+      Some(d) => d.channel == Input && d.target_zone == Block
+      None => false
+    }
+    children.push(drop_to_block_slot(Input, dy, active))
+  }
+  if lay.output.drop_slot_y is Some(dy) {
+    let active = match m.drag {
+      Some(d) => d.channel == Output && d.target_zone == Block
+      None => false
+    }
+    children.push(drop_to_block_slot(Output, dy, active))
+  }
+
+  // Empty-section placeholders if a channel has zero known devices.
+  if in_ranked.is_empty() &&
+    in_blocked.is_empty() &&
+    lay.input.drop_slot_y is None {
+    children.push(
+      placed_box(name_x, lay.input.start_y + 6.0, 130.0, 16.0, justify=Start, [
+        ink_text("No inputs", 12.0, ink_muted),
+      ]),
+    )
+  }
+  if out_ranked.is_empty() &&
+    out_blocked.is_empty() &&
+    lay.output.drop_slot_y is None {
+    children.push(
+      placed_box(name_x, lay.output.start_y + 6.0, 130.0, 16.0, justify=Start, [
+        ink_text("No outputs", 12.0, ink_muted),
       ]),
     )
   }
 
-  // Priority rack header + recessed priority rack
-  let rack_class = "bg-[#101215] rounded-[10px] border border-[#FFFFFF0A]"
-  let count = st.ranked.length()
-  let ladder_body = if count == 0 {
-    @UiNative.hstack(
-      height=empty_ladder_height,
-      align=Center,
-      justify=Center,
-      class=rack_class,
-      key="ladder-empty",
-      testid="empty-ladder",
+  // Time axis row and footer status line.
+  time_axis_nodes(tl, lay.axis_y, children)
+  children.push(
+    placed_box(
+      16.0,
+      lay.foot_y,
+      popover_width - 32.0,
+      16.0,
+      justify=Start,
+      key="footer-status",
       [
-        ink_text(
-          if st.blocked.is_empty() {
-            "No \{ch.label().to_lower()}s"
-          } else {
-            "All \{ch.label().to_lower()}s blocked"
-          },
-          12.0,
-          ink_tertiary,
+        @UiNative.label(
+          truncate_label(footer_text(m), 52),
+          font_size=11.5,
+          weight=Regular,
+          grow=true,
+          class="text-[\{ink_tertiary}]",
+          testid="footer-status",
         ),
       ],
-    )
-  } else {
-    let ladder_nodes : Array[@Ui.ViewNode[PopoverMsg, @Ui.NoEnv]] = []
-    for i in 0..<count {
-      let slot_active = match m.drag_drop_slot {
-        Some(s) => s == i
-        None => false
+    ),
+  )
+
+  // Device rows: render stationary rows first, dragged row last so it floats on top.
+  let mut dragged_node : @Ui.ViewNode[PopoverMsg, @Ui.NoEnv]? = None
+  let count_badges : Array[@Ui.ViewNode[PopoverMsg, @Ui.NoEnv]] = []
+  let push_rows = fn(
+    ch : @core.Channel,
+    sec : SectionLayout,
+    ranked : Array[@core.RankedEntry],
+    blocked : Array[@core.RankedEntry],
+    live_uid : String?,
+    next_uid : String?,
+  ) {
+    for i in 0..<ranked.length() {
+      let entry = ranked[i]
+      let rtop = sec.ranked_ys[i]
+      let node = device_row_node(
+        m,
+        tl,
+        ch,
+        entry,
+        rtop,
+        Rank,
+        i,
+        live_uid,
+        next_uid,
+        lay.height,
+      )
+      match m.drag {
+        Some(d) if d.channel == ch && d.uid == entry.uid =>
+          dragged_node = Some(node)
+        _ => {
+          children.push(node)
+          for c in tl.attempts_for(ch, entry.uid) {
+            if c.count > 1 {
+              let ax = track_x0 + c.x
+              count_badges.push(
+                placed_box(
+                  ax - 16.0,
+                  (rtop + ranked_row_h * 0.5 - 16.5).max(0.0),
+                  32.0,
+                  11.0,
+                  justify=Center,
+                  key="attempt-count-\{ch.key()}-\{entry.uid}-\{c.time_ms}",
+                  testid="attempt-count-\{ch.key()}-\{entry.uid}",
+                  [ink_text("×\{c.count}", 9.0, accent_red, weight=Medium)],
+                ),
+              )
+            }
+          }
+        }
       }
-      ladder_nodes.push(drop_slot(i, slot_active))
-      ladder_nodes.push(ranked_row(m, ch, st, i, count, st.ranked[i]))
     }
-    let last_slot_active = match m.drag_drop_slot {
-      Some(s) => s == count
-      None => false
+    for k in 0..<blocked.length() {
+      let entry = blocked[k]
+      let btop = sec.blocked_ys[k]
+      let node = device_row_node(
+        m,
+        tl,
+        ch,
+        entry,
+        btop,
+        Block,
+        k,
+        live_uid,
+        next_uid,
+        lay.height,
+      )
+      match m.drag {
+        Some(d) if d.channel == ch && d.uid == entry.uid =>
+          dragged_node = Some(node)
+        _ => {
+          children.push(node)
+          for c in tl.attempts_for(ch, entry.uid) {
+            if c.count > 1 {
+              let ax = track_x0 + c.x
+              count_badges.push(
+                placed_box(
+                  ax - 16.0,
+                  (btop + blocked_row_h * 0.5 - 16.5).max(0.0),
+                  32.0,
+                  11.0,
+                  justify=Center,
+                  key="attempt-count-\{ch.key()}-\{entry.uid}-\{c.time_ms}",
+                  testid="attempt-count-\{ch.key()}-\{entry.uid}",
+                  [ink_text("×\{c.count}", 9.0, accent_red, weight=Medium)],
+                ),
+              )
+            }
+          }
+        }
+      }
     }
-    ladder_nodes.push(drop_slot(count, last_slot_active))
-    @UiNative.vstack(
-      spacing=0.0,
-      padding=@UiNative.Insets::make(left=4.0, right=4.0),
-      class=rack_class,
-      key="ladder-list",
-      testid="priority-ladder",
-      ladder_nodes,
-    )
-  }
-  kids.push(
-    @UiNative.hstack(
-      height=section_header_height,
-      align=Center,
-      padding=@UiNative.Insets::make(left=4.0, right=4.0),
-      key="ladder-header",
-      [mono_text("PRIORITY", 9.0, Tertiary, weight=Medium)],
-    ),
-  )
-  kids.push(@UiNative.vstack(height=section_header_gap, key="ladder-gap", []))
-  kids.push(ladder_body)
-
-  if blocked_tray(w) is Some(tray) {
-    kids.push(tray)
   }
 
-  kids.push(
-    @UiNative.vstack(spacing=0.0, key="footer-section", [
-      @UiNative.vstack(height=8.0, []),
-      hairline(),
-      @UiNative.vstack(height=4.0, []),
-      footer_bar(w),
-    ]),
-  )
+  push_rows(Input, lay.input, in_ranked, in_blocked, in_live, in_next)
+  push_rows(Output, lay.output, out_ranked, out_blocked, out_live, out_next)
+  for badge in count_badges {
+    children.push(badge)
+  }
+  if dragged_node is Some(dn) {
+    children.push(dn)
+  }
 
-  @UiNative.vstack(
-    spacing=0.0,
-    grow=true,
-    padding=@UiNative.Insets::make(
-      top=outer_pad_top,
-      right=outer_pad_x,
-      bottom=outer_pad_bottom,
-      left=outer_pad_x,
-    ),
+  @UiNative.zstack(
+    width=popover_width,
+    height=lay.height,
+    class="bg-[\{card_bg}]",
     testid="popover-root",
-    kids,
+    children,
   )
 }

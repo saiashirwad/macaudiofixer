@@ -1,6 +1,9 @@
 ///|
-/// Studio-deck visual tokens (titanium faceplate, VFD glass, ice-cyan
-/// phosphor, warm amber annunciators) and pure text helpers for the popover.
+/// Visual tokens and pure `UiNative` styling helpers matching the approved
+/// event-timeline popover design (`events.html`).
+
+///|
+let card_bg : String = "#1C1E21"
 
 ///|
 let ink_primary : String = "#ECEFF2"
@@ -15,30 +18,44 @@ let ink_tertiary : String = "#858D95"
 let ink_muted : String = "#5C636B"
 
 ///|
-/// VFD phosphor: active device, live LEDs, drop indicator.
+/// Live device bar and NOW dot.
 let phosphor : String = "#5CE8F5"
 
 ///|
-/// Dimmed phosphor for secondary readout text.
-let phosphor_dim : String = "#4E8F97"
+/// Hollow fallback ring outline.
+let phosphor_ring : String = "#5CE8F5AA"
 
 ///|
-/// Warm amber: holds, pauses, blocked counts.
+/// Held device bar, NOW dot, and "Back to auto" pill text.
 let accent_amber : String = "#F5A623"
 
 ///|
-let led_off : String = "#363B42"
+/// Amber-tinted "Back to auto" pill fill (no outline).
+let amber_pill_bg : String = "#F5A62324"
 
 ///|
-let hairline_class : String = "bg-[#FFFFFF0F]"
+/// Takeover attempt triangle, ×N count, and active drop-to-block slot.
+let accent_red : String = "#FF6B5E"
 
 ///|
-/// 1px top highlight that makes a raised plate read as machined metal.
-let bevel_highlight : String = "#FFFFFF12"
+let accent_red_soft : String = "#FF6B5EAA"
 
 ///|
-/// 1px top shadow that makes a pressed/recessed surface read as sunken.
-let bevel_shadow : String = "#00000059"
+/// Connected (non-live) hairline (~18% white).
+let track_connected : String = "#FFFFFF2E"
+
+///|
+/// Blocked row connected hairline (~10% white).
+let track_blocked : String = "#FFFFFF1A"
+
+///|
+let row_hover_bg : String = "#FFFFFF0A"
+
+///|
+let row_drag_bg : String = "#FFFFFF12"
+
+///|
+let drop_border_idle : String = "#FFFFFF22"
 
 ///|
 fn truncate_label(s : String, max_chars : Int32) -> String {
@@ -50,21 +67,36 @@ fn truncate_label(s : String, max_chars : Int32) -> String {
 }
 
 ///|
+fn px_str(v : Double) -> String {
+  let r = (v * 10.0 + (if v >= 0.0 { 0.5 } else { -0.5 })).to_int()
+  let whole = r / 10
+  let frac = (r - whole * 10).abs()
+  if frac == 0 {
+    "\{whole}px"
+  } else {
+    "\{whole}.\{frac}px"
+  }
+}
+
+///|
+fn abs_pos(left : Double, top : Double) -> String {
+  "absolute left-[\{px_str(left)}] top-[\{px_str(top)}]"
+}
+
+///|
 fn ink_text(
   text : String,
   size : Double,
   ink : String,
   weight~ : @UiNative.FontWeight = Regular,
-  grow~ : Bool = false,
-  flex_shrink? : Double,
+  align~ : @UiNative.Align = Start,
   testid? : String,
 ) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
   @UiNative.label(
     text,
     font_size=size,
     weight~,
-    grow~,
-    flex_shrink?,
+    align~,
     class="text-[\{ink}]",
     testid?,
   )
@@ -107,7 +139,7 @@ fn mono_text(
   text : String,
   size : Double,
   color : @UiNative.ColorToken,
-  weight~ : @UiNative.FontWeight = Regular,
+  weight~ : @UiNative.FontWeight = Medium,
   testid? : String,
 ) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
   keep_native_font(
@@ -116,36 +148,32 @@ fn mono_text(
 }
 
 ///|
-fn status_dot(
-  hex : String,
-  size~ : Double = 7.0,
+/// Absolutely positioned single-line text box inside a `ZStack` with exact
+/// horizontal justification (`Start` / `Center` / `End`) and vertical centering.
+fn placed_box(
+  left : Double,
+  top : Double,
+  width : Double,
+  height : Double,
+  justify~ : @UiNative.Justify = Start,
+  extra_class~ : String = "",
+  key? : String,
   testid? : String,
+  children : Array[@Ui.ViewNode[PopoverMsg, @Ui.NoEnv]],
 ) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
-  let r = size / 2.0
-  @UiNative.vstack(
-    width=size,
-    height=size,
-    class="bg-[\{hex}] rounded-[\{r}px]",
-    testid?,
-    [],
-  )
-}
-
-///|
-fn hairline() -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
-  @UiNative.vstack(height=1.0, class=hairline_class, [])
-}
-
-///|
-/// A 1px horizontal edge inset from rounded corners, used as the top bevel of
-/// raised keys/rows (highlight) or recessed wells (shadow).
-fn bevel_edge(
-  hex : String,
-  inset~ : Double = 6.0,
-) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
+  let cls = if extra_class.is_empty() {
+    abs_pos(left, top)
+  } else {
+    "\{abs_pos(left, top)} \{extra_class}"
+  }
   @UiNative.hstack(
-    height=1.0,
-    padding=@UiNative.Insets::make(left=inset, right=inset),
-    [@UiNative.vstack(height=1.0, grow=true, class="bg-[\{hex}]", [])],
+    width~,
+    height~,
+    align=Center,
+    justify~,
+    class=cls,
+    key?,
+    testid?,
+    children,
   )
 }

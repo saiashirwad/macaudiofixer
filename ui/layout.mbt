@@ -1,174 +1,320 @@
 ///|
-/// Shared pixel-exact popover geometry used by both `ui/view.mbt` and
-/// `macos/host/popover.mbt` for panel sizing and drag-and-drop hit-testing.
+/// Shared pixel-exact popover geometry (`events.html`'s `V2`, `GEO.c3`, `lay2`,
+/// and `t2`) used by both `ui/view.mbt` and `macos/host/popover.mbt` for panel
+/// sizing, hover hit-testing, and drag-and-drop targeting.
 
 ///|
-pub let popover_width : Double = 372.0
+pub let popover_width : Double = 360.0
 
 ///|
-pub let outer_pad_top : Double = 12.0
+pub let track_x0 : Double = 16.0
 
 ///|
-pub let outer_pad_bottom : Double = 10.0
+pub let track_x1 : Double = 190.0
 
 ///|
-pub let outer_pad_x : Double = 12.0
+pub let track_width : Double = 174.0
 
 ///|
-/// Recessed VFD glass readout at the top of the faceplate.
-pub let readout_height : Double = 60.0
+pub let name_x : Double = 206.0
 
 ///|
-pub let readout_gap : Double = 8.0
+pub let rank_right_x : Double = 344.0
 
 ///|
-/// INPUT / OUTPUT hardware channel keys.
-pub let selector_height : Double = 30.0
+pub let top_pad : Double = 8.0
 
 ///|
-pub let selector_gap : Double = 10.0
+pub let section_header_h : Double = 30.0
 
 ///|
-pub let banner_height : Double = 34.0
+pub let ranked_row_h : Double = 28.0
 
 ///|
-pub let banner_gap : Double = 10.0
+pub let blocked_row_h : Double = 26.0
 
 ///|
-pub let section_header_height : Double = 18.0
+pub let section_gap : Double = 24.0
 
 ///|
-pub let section_header_gap : Double = 4.0
-
-///|
-pub let drop_slot_height : Double = 4.0
-
-///|
-pub let row_height : Double = 44.0
-
-///|
-pub let row_stride : Double = 48.0 // row_height + drop_slot_height
-
-///|
-pub let empty_ladder_height : Double = 56.0
-
-///|
-pub let blocked_header_height : Double = 30.0
-
-///|
-pub let blocked_row_height : Double = 34.0
-
-///|
-pub let blocked_row_gap : Double = 4.0
-
-///|
-pub let footer_height : Double = 34.0
-
-///|
-/// Right-side action buttons zone width inside each row; mouse clicks in the
-/// left portion trigger drag-or-hold while clicks on the right hit inline buttons.
-pub let row_actions_zone_width : Double = 114.0
-
-///|
-pub fn has_status_banner(world : @core.World) -> Bool {
-  let st = world.active_state()
-  st.is_all_connected_blocked() || st.hold_device_name() is Some(_)
+#derive(Eq, Debug)
+pub(all) struct SectionLayout {
+  head_y : Double
+  start_y : Double
+  ranked_ys : Array[Double]
+  rank_end_y : Double
+  blocked_ys : Array[Double]
+  drop_slot_y : Double?
+  end_y : Double
 }
 
 ///|
-/// Y coordinate (measured from the top of the popover) where the first drop slot
-/// of the Priority Ladder begins.
-pub fn ladder_top_y(world : @core.World) -> Double {
-  let mut y = outer_pad_top +
-    readout_height +
-    readout_gap +
-    selector_height +
-    selector_gap
-  if has_status_banner(world) {
-    y += banner_height + banner_gap
-  }
-  y += section_header_height + section_header_gap
-  y
+#derive(Eq, Debug)
+pub(all) struct CardLayout {
+  input : SectionLayout
+  output : SectionLayout
+  axis_y : Double
+  foot_y : Double
+  height : Double
 }
 
 ///|
-/// Exact height of the Priority Ladder block.
-pub fn ladder_height(world : @core.World) -> Double {
-  let n = world.active_state().ranked.length()
-  if n == 0 {
-    empty_ladder_height
-  } else {
-    drop_slot_height + n.to_double() * row_stride
+pub fn CardLayout::section(
+  self : CardLayout,
+  ch : @core.Channel,
+) -> SectionLayout {
+  match ch {
+    Input => self.input
+    Output => self.output
   }
 }
 
 ///|
-/// Total height of the popover for the current world state.
-pub fn popover_height(world : @core.World) -> Double {
-  let st = world.active_state()
-  let mut h = ladder_top_y(world) + ladder_height(world)
-  if !st.blocked.is_empty() {
-    h += 6.0 + 1.0 + 4.0 + blocked_header_height
-    if world.blocked_expanded {
-      let bn = st.blocked.length()
-      h += 4.0 +
-        bn.to_double() * blocked_row_height +
-        (bn - 1).max(0).to_double() * blocked_row_gap +
-        4.0
+#derive(Eq, Debug)
+pub(all) struct RowHit {
+  channel : @core.Channel
+  uid : String
+  zone : RowZone
+  index : Int32
+  center_y : Double
+}
+
+///|
+fn find_entry(st : @core.ChannelState, uid : String) -> @core.RankedEntry? {
+  for r in st.ranked {
+    if r.uid == uid {
+      return Some(r)
     }
   }
-  h += 8.0 + 1.0 + 4.0 + footer_height + outer_pad_bottom
-  h.max(180.0).min(640.0)
-}
-
-///|
-/// Map a Y offset from the top of the popover to a ranked row index, if the
-/// point falls inside the Priority Ladder rows.
-pub fn row_index_at_y(world : @core.World, y_from_top : Double) -> Int32? {
-  let n = world.active_state().ranked.length()
-  guard n > 0 else { return None }
-  let top = ladder_top_y(world)
-  let rel = y_from_top - (top + drop_slot_height)
-  if rel < 0.0 {
-    return None
-  }
-  let idx = (rel / row_stride).to_int()
-  if idx >= 0 && idx < n {
-    let within = rel - idx.to_double() * row_stride
-    if within <= row_height {
-      return Some(idx)
+  for b in st.blocked {
+    if b.uid == uid {
+      return Some(b)
     }
   }
   None
 }
 
 ///|
-/// Map a Y offset from the top of the popover to a drop slot in `0..=count`.
-pub fn drop_slot_at_y(world : @core.World, y_from_top : Double) -> Int32 {
-  let n = world.active_state().ranked.length()
-  guard n > 0 else { return 0 }
-  let top = ladder_top_y(world)
-  let rel = y_from_top - top
-  if rel <= row_stride * 0.5 {
-    return 0
+/// Compute the live preview `(ranked, blocked)` lists for `ch` while dragging
+/// (matching `preview()` / `lists()` in `events.html`).
+pub fn preview_lists(
+  world : @core.World,
+  ch : @core.Channel,
+  drag : DragPreview?,
+) -> (Array[@core.RankedEntry], Array[@core.RankedEntry]) {
+  let st = world.channel(ch)
+  guard drag is Some(d) && d.channel == ch else {
+    return (st.ranked, st.blocked)
   }
-  let slot = ((rel + row_stride * 0.5) / row_stride).to_int()
-  slot.max(0).min(n)
+  guard find_entry(st, d.uid) is Some(entry) else {
+    return (st.ranked, st.blocked)
+  }
+  let pr : Array[@core.RankedEntry] = []
+  for r in st.ranked {
+    if r.uid != d.uid {
+      pr.push(r)
+    }
+  }
+  let pb : Array[@core.RankedEntry] = []
+  for b in st.blocked {
+    if b.uid != d.uid {
+      pb.push(b)
+    }
+  }
+  match d.target_zone {
+    Rank => {
+      let idx = d.target_index.max(0).min(pr.length())
+      pr.insert(idx, entry)
+      (pr, pb)
+    }
+    Block =>
+      if d.from_zone == Block {
+        (pr, st.blocked)
+      } else {
+        pb.push(entry)
+        (pr, pb)
+      }
+  }
 }
 
 ///|
-/// Convert a `(from_idx, drop_slot)` pair into the post-removal insertion index
-/// for `@core.MoveToIndex`, or `None` if dropping there is a no-op.
-pub fn drag_target_index(
-  from_idx : Int32,
-  drop_slot : Int32,
-  count : Int32,
-) -> Int32? {
-  guard count > 1 && from_idx >= 0 && from_idx < count else { return None }
-  let clamped = drop_slot.max(0).min(count)
-  if clamped == from_idx || clamped == from_idx + 1 {
-    return None
+/// Active connected device UID for `ch` under a (possibly previewed) ranked list.
+pub fn active_uid_for(
+  st : @core.ChannelState,
+  ranked : Array[@core.RankedEntry],
+) -> String? {
+  if st.hold_uid is Some(h) && st.connected_by_uid(h) is Some(_) {
+    for r in ranked {
+      if r.uid == h {
+        return Some(h)
+      }
+    }
   }
-  let target = if clamped > from_idx { clamped - 1 } else { clamped }
-  Some(target.max(0).min(count - 1))
+  for r in ranked {
+    if st.connected_by_uid(r.uid) is Some(_) {
+      return Some(r.uid)
+    }
+  }
+  None
+}
+
+///|
+/// Highest-ranked connected non-live device UID that would take over if the live
+/// device disconnected.
+pub fn next_fallback_uid(
+  st : @core.ChannelState,
+  ranked : Array[@core.RankedEntry],
+  live_uid : String?,
+) -> String? {
+  guard live_uid is Some(live) else { return None }
+  for r in ranked {
+    if r.uid != live && st.connected_by_uid(r.uid) is Some(_) {
+      return Some(r.uid)
+    }
+  }
+  None
+}
+
+///|
+fn build_section_layout(
+  world : @core.World,
+  ch : @core.Channel,
+  drag : DragPreview?,
+  committed : Bool,
+  start_top : Double,
+) -> (SectionLayout, Double) {
+  let (ranked, blocked) = if committed {
+    let st = world.channel(ch)
+    (st.ranked, st.blocked)
+  } else {
+    preview_lists(world, ch, drag)
+  }
+  let head_y = start_top
+  let mut y = head_y + section_header_h
+  let start_y = y
+  let ranked_ys : Array[Double] = []
+  for _ in ranked {
+    ranked_ys.push(y)
+    y += ranked_row_h
+  }
+  let rank_end_y = y
+  let dragging_here = match drag {
+    Some(d) => d.channel == ch
+    None => false
+  }
+  let committed_st = world.channel(ch)
+  let committed_no_blocked = committed_st.blocked.is_empty()
+  let show_drop_slot = !committed && committed_no_blocked && dragging_here
+  let blocked_ys : Array[Double] = []
+  let drop_slot_y : Double? = if show_drop_slot {
+    // Keep the "Drop to block" slot anchored below the committed ranked list
+    // so dragging into it doesn't shift the slot or time axis upward under the cursor.
+    let committed_rank_end = start_y +
+      committed_st.ranked.length().to_double() * ranked_row_h
+    let slot_y = if y > committed_rank_end { y } else { committed_rank_end }
+    for _ in blocked {
+      blocked_ys.push(slot_y)
+    }
+    y = slot_y + blocked_row_h
+    Some(slot_y)
+  } else {
+    for _ in blocked {
+      blocked_ys.push(y)
+      y += blocked_row_h
+    }
+    None
+  }
+  // Keep minimal height if both ranked and blocked are empty (fresh unpopulated state).
+  if ranked.is_empty() && blocked.is_empty() && drop_slot_y is None {
+    y += ranked_row_h
+  }
+  let end_y = y
+  let next_top = y + section_gap
+  (
+    { head_y, start_y, ranked_ys, rank_end_y, blocked_ys, drop_slot_y, end_y, },
+    next_top,
+  )
+}
+
+///|
+/// Compute vertical coordinates for both sections, the shared time axis, and
+/// the footer status line (exact port of `lay2` in `events.html`).
+pub fn compute_layout(
+  world : @core.World,
+  drag : DragPreview?,
+  committed~ : Bool = false,
+) -> CardLayout {
+  let (input, y1) = build_section_layout(world, Input, drag, committed, top_pad)
+  let (output, y2) = build_section_layout(world, Output, drag, committed, y1)
+  // Match events.html: axis text baseline at y2 + 6, footer baseline at y2 + 32, H = y2 + 44.
+  let axis_y = y2 - 4.0
+  let foot_y = y2 + 19.0
+  let height = (y2 + 44.0).max(160.0).min(680.0)
+  { input, output, axis_y, foot_y, height, }
+}
+
+///|
+/// Total height of the popover card for the current world & optional drag state.
+pub fn popover_height(
+  world : @core.World,
+  drag~ : DragPreview? = None,
+) -> Double {
+  compute_layout(world, drag, committed=false).height
+}
+
+///|
+/// Hit-test a Y coordinate (measured from the top of the popover) against all
+/// committed Input and Output rows.
+pub fn row_hit_at_y(world : @core.World, y_from_top : Double) -> RowHit? {
+  let lay = compute_layout(world, None, committed=true)
+  for ch in @core.Channel::all() {
+    let st = world.channel(ch)
+    let sec = lay.section(ch)
+    for i in 0..<sec.ranked_ys.length() {
+      let ry = sec.ranked_ys[i]
+      if y_from_top >= ry && y_from_top < ry + ranked_row_h {
+        return Some({
+          channel: ch,
+          uid: st.ranked[i].uid,
+          zone: Rank,
+          index: i,
+          center_y: ry + ranked_row_h * 0.5,
+        })
+      }
+    }
+    for k in 0..<sec.blocked_ys.length() {
+      let by = sec.blocked_ys[k]
+      if y_from_top >= by && y_from_top < by + blocked_row_h {
+        return Some({
+          channel: ch,
+          uid: st.blocked[k].uid,
+          zone: Block,
+          index: k,
+          center_y: by + blocked_row_h * 0.5,
+        })
+      }
+    }
+  }
+  None
+}
+
+///|
+/// Map a pointer Y offset while dragging a row in `ch` to its `(zone, index)`
+/// target (exact port of `t2(ch)` in `events.html`).
+pub fn drag_target_at_y(
+  world : @core.World,
+  ch : @core.Channel,
+  from_zone : RowZone,
+  y_from_top : Double,
+) -> (RowZone, Int32) {
+  let sec = compute_layout(world, None, committed=true).section(ch)
+  if y_from_top > sec.rank_end_y + 4.0 {
+    return (Block, 0)
+  }
+  let st = world.channel(ch)
+  let max_idx = (st.ranked.length() - (if from_zone == Rank { 1 } else { 0 })).max(
+    0,
+  )
+  let raw_idx = ((y_from_top - sec.start_y) / ranked_row_h).floor().to_int()
+  (Rank, raw_idx.max(0).min(max_idx))
 }

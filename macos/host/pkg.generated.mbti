@@ -13,6 +13,10 @@ import {
 // Values
 pub fn default_config_path() -> String
 
+pub fn history_path_for(String) -> String
+
+pub fn local_tz_offset_min() -> Int32
+
 pub fn mkdir_p(String) -> Unit raise IoError
 
 pub fn mkdtemp(String) -> String raise IoError
@@ -39,6 +43,7 @@ pub struct AppController {
 }
 pub fn AppController::handle_ui_out(Self, @ui.Out) -> Unit
 pub fn AppController::load_config(Self) -> Unit
+pub fn AppController::load_history(Self) -> Unit
 pub fn AppController::new(config_path~ : String, host~ : &Host) -> Self
 pub fn AppController::send(Self, @core.Event) -> Unit
 pub fn AppController::sync_all_hardware(Self, is_device_list_change~ : Bool) -> Unit
@@ -58,6 +63,7 @@ pub struct Popover {
 pub fn Popover::close(Self) -> Unit
 pub fn Popover::new(@AppKit.NSApplication, emit~ : (@ui.Out) -> Unit, offscreen? : Bool) -> Self
 pub fn Popover::render(Self, @core.World) -> Unit
+pub fn Popover::render_at(Self, @core.World, now_ms~ : Int64, tz_offset_min~ : Int32, drag? : @ui.DragPreview?) -> Unit
 pub fn Popover::send_ui(Self, @ui.PopoverMsg) -> Unit
 pub fn Popover::surface(Self) -> @UiAppKit.AppKitSurface
 
@@ -75,6 +81,7 @@ pub fn Timers::new() -> Self
 pub(open) trait Host {
   fn set_system_default(Self, @core.Channel, UInt32) -> Unit
   fn save_config(Self, String) -> Unit
+  fn save_history(Self, String) -> Unit
   fn set_launch_at_login(Self, Bool) -> Unit
   fn render(Self, @core.World) -> Unit
   fn quit(Self) -> Unit

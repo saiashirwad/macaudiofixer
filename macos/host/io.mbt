@@ -35,6 +35,21 @@ pub fn default_config_path() -> String {
 }
 
 ///|
+pub fn history_path_for(config_path : String) -> String {
+  let parent = parent_dir_of(config_path)
+  if parent.is_empty() {
+    "history.toml"
+  } else {
+    "\{parent}/history.toml"
+  }
+}
+
+///|
+pub fn local_tz_offset_min() -> Int32 {
+  (@Foundation.NSTimeZone::local_time_zone().seconds_from_gmt() / 60L).to_int()
+}
+
+///|
 fn parent_dir_of(path : String) -> String {
   let parts : Array[String] = []
   for p in path.split("/") {
