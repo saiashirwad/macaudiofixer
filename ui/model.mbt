@@ -1,6 +1,6 @@
 ///|
-/// UI state, messages, drag preview model, and host outputs for the redesigned
-/// single-card event-timeline popover.
+/// UI state, messages, drag preview model, and host outputs for the
+/// single-card priority popover.
 
 ///|
 #derive(Eq, Debug)
@@ -37,6 +37,11 @@ pub(all) enum PopoverMsg {
   ForgetDevice(@core.Channel, String)
   Undo
   SetHover((@core.Channel, String)?)
+  /// Pointer is over a row's volume track (or left it with `None`).
+  SetTrackHover((@core.Channel, String)?)
+  /// Pointer pressed/dragged on a slider: set that device's volume.
+  VolumeDrag(@core.Channel, String, Double)
+  VolumeDragEnd
   DragMove(DragPreview)
   DragEnd
   DragCancel
@@ -49,7 +54,11 @@ pub(all) struct PopoverModel {
   now_ms : Int64
   tz_offset_min : Int32
   hovered : (@core.Channel, String)?
+  /// `hovered` is over the row's volume track rather than its name/marker.
+  hover_track : Bool
   drag : DragPreview?
+  /// Row whose volume slider is being dragged.
+  volume_drag : (@core.Channel, String)?
 }
 
 ///|
@@ -58,7 +67,15 @@ pub fn PopoverModel::new(
   now_ms~ : Int64 = 0L,
   tz_offset_min~ : Int32 = 0,
 ) -> PopoverModel {
-  { world, now_ms, tz_offset_min, hovered: None, drag: None, }
+  {
+    world,
+    now_ms,
+    tz_offset_min,
+    hovered: None,
+    hover_track: false,
+    drag: None,
+    volume_drag: None,
+  }
 }
 
 ///|
@@ -120,10 +137,42 @@ pub fn update_model(
       (m, [CoreEvent(ForgetDevice(channel=ch, uid~, now_ms=0L))], true)
     Undo => (m, [CoreEvent(Undo(now_ms=0L))], true)
     SetHover(h) =>
-      if h == m.hovered {
+      if h == m.hovered && !m.hover_track {
         (m, [], false)
       } else {
-        ({ ..m, hovered: h, }, [], false)
+        ({ ..m, hovered: h, hover_track: false, }, [], false)
+      }
+    SetTrackHover(h) => {
+      let on_track = h is Some(_)
+      if h == m.hovered && on_track == m.hover_track {
+        (m, [], false)
+      } else {
+        ({ ..m, hovered: h, hover_track: on_track, }, [], false)
+      }
+    }
+    VolumeDrag(ch, uid, v) => {
+      let next = {
+        ..m,
+        hovered: Some((ch, uid)),
+        hover_track: true,
+        volume_drag: Some((ch, uid)),
+      }
+      let vol = v.max(0.0).min(1.0)
+      match slider_volume(m.world, ch, uid) {
+        Some(cur) if cur != vol =>
+          (
+            next,
+            [CoreEvent(UserSetVolume(channel=ch, uid~, volume=vol))],
+            false,
+          )
+        _ => (next, [], false)
+      }
+    }
+    VolumeDragEnd =>
+      if m.volume_drag is None {
+        (m, [], false)
+      } else {
+        ({ ..m, volume_drag: None, }, [], false)
       }
     DragMove(preview) => {
       let slot_changed = match m.drag {

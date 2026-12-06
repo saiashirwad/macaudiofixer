@@ -1,10 +1,10 @@
 ///|
-/// Pure unit tests for `timeline_layout` (busy morning, quiet day, takeover
-/// burst, overnight) and the redesigned single-card popover UI & interactions.
+/// Pure unit tests for the single-card popover UI: layout, sliders, footer
+/// copy, and interactions.
 
 ///|
-/// Helper: UTC timestamp on Saturday (day=0) or Sunday (day=1) matching
-/// `events.html` (`2026-12-05` = Saturday, `2026-12-06` = Sunday).
+/// Helper: UTC timestamp on Saturday (day=0) or Sunday (day=1)
+/// (`2026-12-05` = Saturday, `2026-12-06` = Sunday).
 /// `2026-12-05 00:00:00 UTC` = day 20792 since 1970-01-01 ((20792 + 4) % 7 == 6 -> Sat).
 fn at_utc(day : Int32, hour : Int32, min : Int32, sec~ : Int32 = 0) -> Int64 {
   let sat_day : Int64 = 20792L
@@ -13,361 +13,6 @@ fn at_utc(day : Int32, hour : Int32, min : Int32, sec~ : Int32 = 0) -> Int64 {
     min.to_int64() * 60L +
     sec.to_int64()
   total_sec * 1000L
-}
-
-///|
-fn mk_event(
-  time_ms : Int64,
-  channel : @core.Channel,
-  kind : @core.RoutingEventKind,
-  device_uid : String,
-  device_name : String,
-  in_live : String?,
-  in_hold : String?,
-  in_conn : Array[String],
-  out_live : String?,
-  out_hold : String?,
-  out_conn : Array[String],
-) -> @core.RoutingEvent {
-  {
-    time_ms,
-    channel,
-    kind,
-    device_uid,
-    device_name,
-    input_snap: {
-      live_uid: in_live,
-      hold_uid: in_hold,
-      connected_uids: in_conn,
-    },
-    output_snap: {
-      live_uid: out_live,
-      hold_uid: out_hold,
-      connected_uids: out_conn,
-    },
-  }
-}
-
-///|
-test "timeline_layout: busy morning (6 events, 2h break, split bars, hold, takeover)" {
-  let events : Array[@core.RoutingEvent] = [
-    mk_event(
-      at_utc(1, 7, 12),
-      Input,
-      Switched,
-      "shure",
-      "Shure MV7",
-      Some("shure"),
-      None,
-      ["shure", "mbmic"],
-      Some("studio"),
-      None,
-      ["studio", "spk"],
-    ),
-    mk_event(
-      at_utc(1, 9, 11),
-      Input,
-      Disconnected,
-      "shure",
-      "Shure MV7",
-      Some("mbmic"),
-      None,
-      ["mbmic"],
-      Some("studio"),
-      None,
-      ["studio", "spk"],
-    ),
-    mk_event(
-      at_utc(1, 9, 18),
-      Input,
-      Connected,
-      "shure",
-      "Shure MV7",
-      Some("shure"),
-      None,
-      ["shure", "mbmic"],
-      Some("studio"),
-      None,
-      ["studio", "spk"],
-    ),
-    mk_event(
-      at_utc(1, 9, 34),
-      Input,
-      TakeoverBlocked,
-      "podsmic",
-      "AirPods Pro",
-      Some("shure"),
-      None,
-      ["shure", "mbmic", "podsmic"],
-      Some("pods"),
-      None,
-      ["pods", "studio", "spk"],
-    ),
-    mk_event(
-      at_utc(1, 9, 46),
-      Output,
-      HoldStarted,
-      "studio",
-      "Studio Display",
-      Some("shure"),
-      None,
-      ["shure", "mbmic", "podsmic"],
-      Some("studio"),
-      Some("studio"),
-      ["pods", "studio", "spk"],
-    ),
-    mk_event(
-      at_utc(1, 9, 52),
-      Output,
-      HoldEnded,
-      "studio",
-      "Studio Display",
-      Some("shure"),
-      None,
-      ["shure", "mbmic", "podsmic"],
-      Some("pods"),
-      None,
-      ["pods", "studio", "spk"],
-    ),
-  ]
-  let now = at_utc(1, 10, 0)
-  let tl = @ui.timeline_layout(events, now, @ui.track_width)
-
-  assert_false(tl.steady)
-  // 7:12 -> 9:11 is 119 min (> 90 min) => 1 break labeled "2h".
-  assert_eq(tl.breaks.length(), 1)
-  assert_eq(tl.breaks[0].label, "2h")
-
-  // Shure was live 7:12..9:11 (split across the 2h break -> 2 pieces) and 9:18..10:00 (1 piece).
-  let shure_live = tl
-    .segments_for(Input, "shure")
-    .filter(fn(s) { s.kind == @ui.SegmentKind::Live })
-  assert_eq(shure_live.length(), 3)
-
-  // MacBook Pro Mic was live briefly 9:11..9:18.
-  let mic_live = tl
-    .segments_for(Input, "mbmic")
-    .filter(fn(s) { s.kind == @ui.SegmentKind::Live })
-  assert_eq(mic_live.length(), 1)
-
-  // Studio Display had a Hold segment 9:46..9:52.
-  let studio_hold = tl
-    .segments_for(Output, "studio")
-    .filter(fn(s) { s.kind == @ui.SegmentKind::Hold })
-  assert_eq(studio_hold.length(), 1)
-
-  // Single blocked takeover attempt on AirPods Pro mic at 9:34.
-  assert_eq(tl.attempt_clusters.length(), 1)
-  assert_eq(tl.attempt_clusters[0].device_uid, "podsmic")
-  assert_eq(tl.attempt_clusters[0].count, 1)
-
-  // Labels should be collision-free (>= 38pt apart, >= 24pt from break).
-  assert_true(!tl.labels.is_empty())
-  for i in 0..<tl.labels.length() {
-    let li = tl.labels[i]
-    assert_true((li.x - tl.breaks[0].x).abs() >= 24.0)
-    for j in (i + 1)..<tl.labels.length() {
-      assert_true((li.x - tl.labels[j].x).abs() >= 38.0)
-    }
-  }
-}
-
-///|
-test "timeline_layout: quiet day renders steady bar and 'Steady since' label" {
-  let events : Array[@core.RoutingEvent] = [
-    mk_event(
-      at_utc(0, 8, 5),
-      Input,
-      Switched,
-      "shure",
-      "Shure MV7",
-      Some("shure"),
-      None,
-      ["shure", "mbmic"],
-      Some("studio"),
-      None,
-      ["studio", "spk"],
-    ),
-  ]
-  let now = at_utc(1, 10, 0)
-  let tl = @ui.timeline_layout(events, now, @ui.track_width)
-
-  assert_true(tl.steady)
-  assert_eq(tl.breaks.length(), 0)
-  assert_eq(tl.labels.length(), 1)
-  assert_eq(tl.labels[0].text, "Steady since Sat 8:05")
-  assert_eq(tl.labels[0].anchor, @ui.LabelAnchor::Start)
-
-  let shure_segs = tl.segments_for(Input, "shure")
-  assert_eq(shure_segs.length(), 1)
-  assert_eq(shure_segs[0].kind, @ui.SegmentKind::Live)
-  assert_eq(shure_segs[0].x0, 0.0)
-  assert_eq(shure_segs[0].x1, @ui.track_width)
-}
-
-///|
-test "timeline_layout: takeover burst (4 attempts in <1 min after 3h gap -> one x4 cluster, one break)" {
-  let events : Array[@core.RoutingEvent] = [
-    mk_event(
-      at_utc(1, 7, 12),
-      Input,
-      Switched,
-      "shure",
-      "Shure MV7",
-      Some("shure"),
-      None,
-      ["shure", "mbmic"],
-      Some("studio"),
-      None,
-      ["studio", "spk"],
-    ),
-    mk_event(
-      at_utc(1, 9, 57, sec=0),
-      Input,
-      TakeoverBlocked,
-      "podsmic",
-      "AirPods Pro",
-      Some("shure"),
-      None,
-      ["shure", "mbmic", "podsmic"],
-      Some("pods"),
-      None,
-      ["pods", "studio", "spk"],
-    ),
-    mk_event(
-      at_utc(1, 9, 57, sec=15),
-      Input,
-      TakeoverBlocked,
-      "podsmic",
-      "AirPods Pro",
-      Some("shure"),
-      None,
-      ["shure", "mbmic", "podsmic"],
-      Some("pods"),
-      None,
-      ["pods", "studio", "spk"],
-    ),
-    mk_event(
-      at_utc(1, 9, 57, sec=30),
-      Input,
-      TakeoverBlocked,
-      "podsmic",
-      "AirPods Pro",
-      Some("shure"),
-      None,
-      ["shure", "mbmic", "podsmic"],
-      Some("pods"),
-      None,
-      ["pods", "studio", "spk"],
-    ),
-    mk_event(
-      at_utc(1, 9, 57, sec=45),
-      Input,
-      TakeoverBlocked,
-      "podsmic",
-      "AirPods Pro",
-      Some("shure"),
-      None,
-      ["shure", "mbmic", "podsmic"],
-      Some("pods"),
-      None,
-      ["pods", "studio", "spk"],
-    ),
-  ]
-  let now = at_utc(1, 10, 0)
-  let tl = @ui.timeline_layout(events, now, @ui.track_width)
-
-  assert_false(tl.steady)
-  // 7:12 -> 9:57 is 165 min => 1 break labeled "3h".
-  assert_eq(tl.breaks.length(), 1)
-  assert_eq(tl.breaks[0].label, "3h")
-  // All 4 attempts within 45s merge into one ×4 cluster.
-  assert_eq(tl.attempt_clusters.length(), 1)
-  assert_eq(tl.attempt_clusters[0].count, 4)
-  assert_eq(tl.attempt_clusters[0].device_uid, "podsmic")
-}
-
-///|
-test "timeline_layout: overnight shows 13h break and weekday-prefixed evening label" {
-  let events : Array[@core.RoutingEvent] = [
-    mk_event(
-      at_utc(0, 18, 10),
-      Input,
-      Switched,
-      "mbmic",
-      "MacBook Pro Mic",
-      Some("mbmic"),
-      None,
-      ["mbmic"],
-      Some("studio"),
-      None,
-      ["studio", "spk"],
-    ),
-    mk_event(
-      at_utc(0, 18, 40),
-      Input,
-      TakeoverBlocked,
-      "podsmic",
-      "AirPods Pro",
-      Some("mbmic"),
-      None,
-      ["mbmic", "podsmic"],
-      Some("pods"),
-      None,
-      ["pods", "studio", "spk"],
-    ),
-    mk_event(
-      at_utc(0, 19, 30),
-      Input,
-      Disconnected,
-      "podsmic",
-      "AirPods Pro",
-      Some("mbmic"),
-      None,
-      ["mbmic"],
-      Some("studio"),
-      None,
-      ["studio", "spk"],
-    ),
-    mk_event(
-      at_utc(1, 8, 55),
-      Input,
-      Connected,
-      "shure",
-      "Shure MV7",
-      Some("shure"),
-      None,
-      ["shure", "mbmic"],
-      Some("studio"),
-      None,
-      ["studio", "spk"],
-    ),
-    mk_event(
-      at_utc(1, 9, 40),
-      Input,
-      HoldStarted,
-      "mbmic",
-      "MacBook Pro Mic",
-      Some("mbmic"),
-      Some("mbmic"),
-      ["shure", "mbmic"],
-      Some("studio"),
-      None,
-      ["studio", "spk"],
-    ),
-  ]
-  let now = at_utc(1, 10, 0)
-  let tl = @ui.timeline_layout(events, now, @ui.track_width)
-
-  assert_false(tl.steady)
-  // Sat 19:30 -> Sun 8:55 is 805 min (13.4h) => 1 break labeled "13h".
-  assert_eq(tl.breaks.length(), 1)
-  assert_eq(tl.breaks[0].label, "13h")
-  // At least one label carries the "Sat " weekday prefix.
-  assert_true(tl.labels.iter().any(fn(l) { l.text.has_prefix("Sat ") }))
-  // Evening takeover attempt is still visible.
-  assert_eq(tl.attempt_clusters.length(), 1)
-  assert_eq(tl.attempt_clusters[0].device_uid, "podsmic")
 }
 
 ///|
@@ -381,9 +26,27 @@ fn sample_world() -> (@core.World, Int64) {
     HardwareSnapshot(
       channel=Input,
       devices=[
-        { id: 10U, uid: "shure", name: "Shure MV7", transport: Usb, },
-        { id: 20U, uid: "mbmic", name: "MacBook Pro Mic", transport: BuiltIn, },
-        { id: 30U, uid: "podsmic", name: "AirPods Pro", transport: Bluetooth, },
+        {
+          id: 10U,
+          uid: "shure",
+          name: "Shure MV7",
+          transport: Usb,
+          volume: Some(0.7),
+        },
+        {
+          id: 20U,
+          uid: "mbmic",
+          name: "MacBook Pro Mic",
+          transport: BuiltIn,
+          volume: Some(0.5),
+        },
+        {
+          id: 30U,
+          uid: "podsmic",
+          name: "AirPods Pro",
+          transport: Bluetooth,
+          volume: Some(0.9),
+        },
       ],
       default_id=10U,
       now_ms=t0,
@@ -399,8 +62,20 @@ fn sample_world() -> (@core.World, Int64) {
     HardwareSnapshot(
       channel=Output,
       devices=[
-        { id: 40U, uid: "pods", name: "AirPods Pro", transport: Bluetooth, },
-        { id: 50U, uid: "studio", name: "Studio Display", transport: Display, },
+        {
+          id: 40U,
+          uid: "pods",
+          name: "AirPods Pro",
+          transport: Bluetooth,
+          volume: Some(0.62),
+        },
+        {
+          id: 50U,
+          uid: "studio",
+          name: "Studio Display",
+          transport: Display,
+          volume: None,
+        },
       ],
       default_id=40U,
       now_ms=t0 + 2000L,
@@ -438,11 +113,20 @@ test "popover_app renders both Input and Output stacked, hover footText, click a
   // Both Input and Output sections rendered together in one card.
   assert_true(host.node_by_testid("section-header-input") is Some(_))
   assert_true(host.node_by_testid("section-header-output") is Some(_))
-  assert_true(host.node_by_testid("axis-now") is Some(_))
   assert_true(host.node_by_testid("marker-live-input-shure") is Some(_))
   assert_true(host.node_by_testid("marker-next-input-mbmic") is Some(_))
   assert_true(host.node_by_testid("marker-blocked-input-podsmic") is Some(_))
-  assert_true(host.node_by_testid("attempt-input-podsmic") is Some(_))
+  // Sliders: connected devices with volume get a fill; blocked rows and
+  // devices without adjustable volume don't.
+  assert_true(host.node_by_testid("slider-fill-input-shure") is Some(_))
+  assert_true(host.node_by_testid("slider-fill-output-pods") is Some(_))
+  assert_true(host.node_by_testid("slider-fill-input-podsmic") is None)
+  assert_true(host.node_by_testid("slider-fill-output-studio") is None)
+  let fill = host
+    .frame_of(host.node_by_testid("slider-fill-input-shure").unwrap())
+    .unwrap()
+  assert_true((fill.w - 0.7 * @ui.track_width).abs() < 0.5)
+  assert_true(fill.x + fill.w < @ui.marker_x - 5.0)
 
   // Default footer text reports latest takeover.
   assert_eq(
@@ -576,47 +260,87 @@ test "footer surfaces forget and undo shortcuts" {
 }
 
 ///|
-test "timeline_layout: seconds-long flapping collapses to one moment, ticks clear NOW" {
-  let ev = fn(t, kind, uid, live) {
-    mk_event(
-      t,
-      Input,
-      kind,
-      uid,
-      uid,
-      live,
-      None,
-      ["mbmic", "iphone", "rockerz"],
-      Some("rockerz"),
-      None,
-      ["rockerz", "spk"],
-    )
+test "slider hover, drag, and footer volume copy" {
+  let (w, now) = sample_world()
+  let outs : Array[@ui.Out] = []
+  let host = @UiNativeTesting.MockNativeHost::new()
+  host.set_viewport(@ui.popover_width, @ui.popover_height(w))
+  let root = @UiNativeReconciler.mount_root(
+    host.host_ops(),
+    @ui.popover_app(emit=fn(o) { outs.push(o) }),
+    (),
+  )
+  root.send(@ui.PopoverMsg::SyncWorld(w, now_ms=now, tz_offset_min=0))
+  root.flush()
+  let footer = fn() {
+    host.text_of(host.node_by_testid("footer-status").unwrap())
   }
-  // Burst at 11:00, next switch 3 min later, popover opened at 11:03:40.
-  let now = at_utc(1, 11, 3, sec=40)
-  let events = [
-    ev(at_utc(1, 11, 0), Switched, "mbmic", Some("mbmic")),
-    ev(at_utc(1, 11, 0, sec=10), Switched, "iphone", Some("iphone")),
-    ev(at_utc(1, 11, 0, sec=20), Switched, "mbmic", Some("mbmic")),
-    ev(at_utc(1, 11, 0, sec=30), Switched, "iphone", Some("iphone")),
-    ev(at_utc(1, 11, 0, sec=40), Switched, "mbmic", Some("mbmic")),
-    ev(at_utc(1, 11, 3), Switched, "mbmic", Some("mbmic")),
-    // A takeover attempt 10 s before now, inside the last burst.
-    ev(now - 10_000L, TakeoverBlocked, "rockerz", Some("mbmic")),
+
+  root.send(@ui.PopoverMsg::SetTrackHover(Some((Output, "pods"))))
+  root.flush()
+  assert_eq(footer(), "AirPods Pro volume · 62%")
+  root.send(@ui.PopoverMsg::SetTrackHover(Some((Output, "studio"))))
+  root.flush()
+  assert_eq(footer(), "Studio Display has no adjustable volume")
+  // Leaving the track for the name restores the row hint.
+  root.send(@ui.PopoverMsg::SetHover(Some((Output, "studio"))))
+  root.flush()
+  assert_eq(footer(), "Click to use Studio Display now · drag to reorder")
+
+  // Dragging a slider emits UserSetVolume with the pointer's volume.
+  let v = @ui.volume_at_x(@ui.track_x0 + @ui.track_width * 0.25)
+  root.send(@ui.PopoverMsg::VolumeDrag(Input, "shure", v))
+  root.flush()
+  assert_eq(outs, [
+    @ui.CoreEvent(UserSetVolume(channel=Input, uid="shure", volume=0.25)),
+  ])
+  // The world hasn't round-tripped here, so the footer shows the model value.
+  assert_eq(footer(), "Shure MV7 volume · 70%")
+  root.send(@ui.PopoverMsg::VolumeDragEnd)
+  root.flush()
+
+  // Devices without adjustable volume or blocked rows never emit.
+  root.send(@ui.PopoverMsg::VolumeDrag(Output, "studio", 0.5))
+  root.send(@ui.PopoverMsg::VolumeDrag(Input, "podsmic", 0.5))
+  root.flush()
+  assert_eq(outs.length(), 1)
+}
+
+///|
+test "volume_at_x clamps and slider hit range stops before the marker" {
+  assert_eq(@ui.volume_at_x(0.0), 0.0)
+  assert_eq(@ui.volume_at_x(@ui.track_x1 + 40.0), 1.0)
+  assert_eq(@ui.volume_at_x(@ui.track_x0 + @ui.track_width * 0.5), 0.5)
+  assert_true(@ui.in_slider_x(@ui.track_x0))
+  assert_true(@ui.in_slider_x(@ui.track_x1))
+  assert_false(@ui.in_slider_x(@ui.marker_x - 5.0))
+  assert_false(@ui.in_slider_x(@ui.name_x))
+}
+
+///|
+test "footer counts takeover attempts in the latest burst" {
+  let (w, now) = sample_world()
+  let first = w.history.filter(fn(e) { e.kind == TakeoverBlocked })[0]
+  let burst = [
+    ..w.history,
+    { ..first, time_ms: first.time_ms + 30_000L, },
+    { ..first, time_ms: first.time_ms + 60_000L, },
   ]
-  let tl = @ui.timeline_layout(events, now, @ui.track_width)
-  for s in tl.segments_for(Input, "iphone") {
-    assert_true(
-      s.kind == @ui.SegmentKind::Connected,
-      msg="iphone flap drew a live sliver",
-    )
-  }
-  for s in tl.segments {
-    if s.kind != @ui.SegmentKind::Connected {
-      assert_true(s.x1 - s.x0 >= 3.0, msg="live/hold segment narrower than 3pt")
-    }
-  }
-  let a = tl.attempts_for(Input, "rockerz")
-  assert_eq(a.length(), 1)
-  assert_true(a[0].x <= @ui.track_width - 12.0)
+  assert_eq(
+    @ui.footer_text(@ui.PopoverModel::new({ ..w, history: burst, }, now_ms=now)),
+    "Kept AirPods Pro from taking the mic 3× · 9:35",
+  )
+}
+
+///|
+test "format_clock_time adds weekday when not today" {
+  assert_eq(@ui.format_clock_time(at_utc(1, 9, 5), at_utc(1, 10, 0)), "9:05")
+  assert_eq(
+    @ui.format_clock_time(at_utc(0, 19, 30), at_utc(1, 10, 0)),
+    "Sat 19:30",
+  )
+  assert_eq(
+    @ui.format_clock_time(at_utc(1, 23, 30), at_utc(1, 10, 0), tz_offset_min=60),
+    "Mon 0:30",
+  )
 }

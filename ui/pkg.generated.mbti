@@ -18,9 +18,11 @@ pub fn drag_target_at_y(@core.World, @core.Channel, RowZone, Double) -> (RowZone
 
 pub fn footer_text(PopoverModel) -> String
 
-pub fn format_break_duration(Double) -> String
-
 pub fn format_clock_time(Int64, Int64, tz_offset_min? : Int32) -> String
+
+pub fn in_slider_x(Double) -> Bool
+
+pub let marker_x : Double
 
 pub let name_x : Double
 
@@ -44,7 +46,11 @@ pub let section_gap : Double
 
 pub let section_header_h : Double
 
-pub fn timeline_layout(Array[@core.RoutingEvent], Int64, Double, tz_offset_min? : Int32) -> TimelineLayout
+pub let slider_hit_x0 : Double
+
+pub let slider_hit_x1 : Double
+
+pub fn slider_volume(@core.World, @core.Channel, String) -> Double?
 
 pub let top_pad : Double
 
@@ -56,38 +62,15 @@ pub let track_x1 : Double
 
 pub fn update_model(PopoverModel, PopoverMsg) -> (PopoverModel, Array[Out], Bool)
 
+pub fn volume_at_x(Double) -> Double
+
 // Errors
 
 // Types and methods
 #derive(Eq, @debug.Debug)
-pub(all) struct AttemptCluster {
-  channel : @core.Channel
-  device_uid : String
-  device_name : String
-  x : Double
-  time_ms : Int64
-  end_ms : Int64
-  count : Int32
-}
-
-#derive(Eq, @debug.Debug)
-pub(all) struct AxisBreak {
-  x : Double
-  label : String
-}
-
-#derive(Eq, @debug.Debug)
-pub(all) struct AxisLabel {
-  x : Double
-  text : String
-  anchor : LabelAnchor
-}
-
-#derive(Eq, @debug.Debug)
 pub(all) struct CardLayout {
   input : SectionLayout
   output : SectionLayout
-  axis_y : Double
   foot_y : Double
   height : Double
 }
@@ -105,13 +88,6 @@ pub(all) struct DragPreview {
 }
 
 #derive(Eq, @debug.Debug)
-pub(all) enum LabelAnchor {
-  Start
-  Middle
-  End
-}
-
-#derive(Eq, @debug.Debug)
 pub(all) enum Out {
   CoreEvent(@core.Event)
   QuitApp
@@ -123,7 +99,9 @@ pub(all) struct PopoverModel {
   now_ms : Int64
   tz_offset_min : Int32
   hovered : (@core.Channel, String)?
+  hover_track : Bool
   drag : DragPreview?
+  volume_drag : (@core.Channel, String)?
 }
 pub fn PopoverModel::new(@core.World, now_ms? : Int64, tz_offset_min? : Int32) -> Self
 
@@ -135,6 +113,9 @@ pub(all) enum PopoverMsg {
   ForgetDevice(@core.Channel, String)
   Undo
   SetHover((@core.Channel, String)?)
+  SetTrackHover((@core.Channel, String)?)
+  VolumeDrag(@core.Channel, String, Double)
+  VolumeDragEnd
   DragMove(DragPreview)
   DragEnd
   DragCancel
@@ -164,34 +145,6 @@ pub(all) struct SectionLayout {
   blocked_ys : Array[Double]
   drop_slot_y : Double?
   end_y : Double
-}
-
-#derive(Eq, @debug.Debug)
-pub(all) enum SegmentKind {
-  Connected
-  Live
-  Hold
-}
-
-#derive(Eq, @debug.Debug)
-pub(all) struct TimelineLayout {
-  ws_ms : Int64
-  steady : Bool
-  segments : Array[TrackSegment]
-  breaks : Array[AxisBreak]
-  labels : Array[AxisLabel]
-  attempt_clusters : Array[AttemptCluster]
-}
-pub fn TimelineLayout::attempts_for(Self, @core.Channel, String) -> Array[AttemptCluster]
-pub fn TimelineLayout::segments_for(Self, @core.Channel, String) -> Array[TrackSegment]
-
-#derive(Eq, @debug.Debug)
-pub(all) struct TrackSegment {
-  channel : @core.Channel
-  device_uid : String
-  x0 : Double
-  x1 : Double
-  kind : SegmentKind
 }
 
 // Type aliases

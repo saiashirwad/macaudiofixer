@@ -1,23 +1,45 @@
 ///|
-/// Pure `UiNative` view for the redesigned single-card event-timeline popover
-/// (`events.html` `renderC3`). Built exclusively from portable `UiNative`
+/// Pure `UiNative` view for the single-card priority popover with per-device
+/// volume sliders. Built exclusively from portable `UiNative`
 /// primitives (`zstack`, `hstack`, `vstack`, `label`, `pressable`, `pan`,
 /// `on_hover`) so `ui` remains `supported_targets = "native+js"`.
 
 ///|
-/// Footer status line matching `footText` in `events.html`.
+fn entry_name(st : @core.ChannelState, uid : String) -> String {
+  match find_entry(st, uid) {
+    Some(e) => e.name
+    None => uid
+  }
+}
+
+///|
+fn volume_text(name : String, v : Double) -> String {
+  let pct = (v * 100.0 + 0.5).floor().to_int()
+  "\{name} volume · \{pct}%"
+}
+
+///|
+/// Footer status line: slider feedback, row hints, undo, pause, or the latest
+/// blocked takeover.
 pub fn footer_text(m : PopoverModel) -> String {
+  if m.volume_drag is Some((ch, uid)) &&
+    slider_volume(m.world, ch, uid) is Some(v) {
+    return volume_text(entry_name(m.world.channel(ch), uid), v)
+  }
   if m.hovered is Some((ch, uid)) {
     let st = m.world.channel(ch)
-    let name = match find_entry(st, uid) {
-      Some(e) => e.name
-      None => uid
-    }
+    let name = entry_name(st, uid)
     if st.is_uid_blocked(uid) {
       return "Click to unblock \{name}"
     }
     if st.connected_by_uid(uid) is None {
       return "\{name} is offline · ⌫ to forget · drag to reorder"
+    }
+    if m.hover_track {
+      return match slider_volume(m.world, ch, uid) {
+        Some(v) => volume_text(name, v)
+        None => "\{name} has no adjustable volume"
+      }
     }
     let live = active_uid_for(st, st.ranked)
     if live == Some(uid) && st.hold_uid == Some(uid) {
@@ -34,8 +56,8 @@ pub fn footer_text(m : PopoverModel) -> String {
   if m.world.paused {
     return "Paused · right-click menu bar icon to resume"
   }
-  match @core.latest_takeover(m.world.history, m.now_ms) {
-    Some(ev) => {
+  match @core.latest_takeover_burst(m.world.history, m.now_ms) {
+    Some((ev, count)) => {
       let target = match ev.channel {
         Input => "mic"
         Output => "output"
@@ -45,7 +67,11 @@ pub fn footer_text(m : PopoverModel) -> String {
         m.now_ms,
         tz_offset_min=m.tz_offset_min,
       )
-      "Kept \{ev.device_name} from taking the \{target} at \{when}"
+      if count > 1 {
+        "Kept \{ev.device_name} from taking the \{target} \{count}× · \{when}"
+      } else {
+        "Kept \{ev.device_name} from taking the \{target} at \{when}"
+      }
     }
     None => "Everything is on auto"
   }
@@ -184,65 +210,8 @@ fn section_header_nodes(
 }
 
 ///|
-fn time_axis_nodes(
-  tl : TimelineLayout,
-  axis_y : Double,
-  out : Array[@Ui.ViewNode[PopoverMsg, @Ui.NoEnv]],
-) -> Unit {
-  let h = 13.0
-  for i in 0..<tl.breaks.length() {
-    let b = tl.breaks[i]
-    out.push(
-      placed_box(
-        track_x0 + b.x - 24.0,
-        axis_y,
-        48.0,
-        h,
-        justify=Center,
-        key="axis-break-\{i}",
-        testid="axis-break-\{i}",
-        [mono_text("⋯\{b.label}", 9.0, ink_muted, weight=Medium)],
-      ),
-    )
-  }
-  for i in 0..<tl.labels.length() {
-    let l = tl.labels[i]
-    let (left, w, just) = match l.anchor {
-      Start => (track_x0 + l.x, 148.0, @UiNative.Justify::Start)
-      Middle => (track_x0 + l.x - 32.0, 64.0, @UiNative.Justify::Center)
-      End => (track_x0 + l.x - 64.0, 64.0, @UiNative.Justify::End)
-    }
-    out.push(
-      placed_box(
-        left,
-        axis_y,
-        w,
-        h,
-        justify=just,
-        key="axis-label-\{i}",
-        testid="axis-label-\{i}",
-        [mono_text(l.text, 9.0, ink_muted, weight=Medium)],
-      ),
-    )
-  }
-  out.push(
-    placed_box(
-      track_x1 - 36.0,
-      axis_y,
-      36.0,
-      h,
-      justify=End,
-      key="axis-now",
-      testid="axis-now",
-      [mono_text("NOW", 9.0, ink_muted, weight=Medium)],
-    ),
-  )
-}
-
-///|
 fn device_row_node(
   m : PopoverModel,
-  tl : TimelineLayout,
   ch : @core.Channel,
   entry : @core.RankedEntry,
   row_top : Double,
@@ -291,70 +260,48 @@ fn device_row_node(
     )
   }
 
-  // History track segments (or steady fallback when no history events exist yet).
-  let segs = tl.segments_for(ch, entry.uid)
-  let render_segs : Array[TrackSegment] = if m.world.history.is_empty() &&
-    is_connected {
-    let k : SegmentKind = if is_held {
-      Hold
-    } else if is_live {
-      Live
-    } else {
-      Connected
-    }
-    [{ channel: ch, device_uid: entry.uid, x0: 0.0, x1: track_width, kind: k, }]
-  } else {
-    segs
-  }
-  for seg in render_segs {
-    let sx0 = track_x0 + seg.x0
-    let sw = (seg.x1 - seg.x0).max(1.0)
-    if visual_blocked || seg.kind == Connected {
-      let col = if visual_blocked { track_blocked } else { track_connected }
-      kids.push(
-        @UiNative.vstack(
-          width=sw,
-          height=1.0,
-          class="\{abs_pos(sx0, cy - 0.5)} bg-[\{col}]",
-          [],
-        ),
-      )
-    } else {
-      let col = if seg.kind == Hold { accent_amber } else { phosphor }
-      kids.push(
-        @UiNative.vstack(
-          width=sw.max(4.0),
-          height=6.0,
-          class="\{abs_pos(sx0, cy - 3.0)} bg-[\{col}] rounded-[3px]",
-          [],
-        ),
-      )
-    }
-  }
-
-  // Takeover attempt markers (red up-triangle on row; ×N badge placed on card
-  // canvas so it never needs negative top or risks row clipping).
-  let attempts = tl.attempts_for(ch, entry.uid)
-  for c in attempts {
-    let ax = track_x0 + c.x
+  // Volume track: groove hairline plus a fill bar up to the device's volume.
+  // Offline rows draw nothing; blocked rows only a dim hairline.
+  if is_connected {
+    let groove = if visual_blocked { track_blocked } else { track_connected }
     kids.push(
-      placed_box(
-        ax - 6.0,
-        cy - 6.0,
-        12.0,
-        12.0,
-        justify=Center,
-        testid="attempt-\{ch.key()}-\{entry.uid}",
-        [ink_text("▲", 9.0, accent_red, weight=Medium)],
+      @UiNative.vstack(
+        width=track_width,
+        height=1.0,
+        class="\{abs_pos(track_x0, cy - 0.5)} bg-[\{groove}]",
+        [],
+      ),
+    )
+  }
+  let volume = if visual_blocked {
+    None
+  } else {
+    slider_volume(m.world, ch, entry.uid)
+  }
+  if volume is Some(v) && v > 0.0 {
+    let (bar_h, bar_hex) = if is_held {
+      (6.0, accent_amber)
+    } else if is_live {
+      (6.0, phosphor)
+    } else {
+      (4.0, slider_idle)
+    }
+    kids.push(
+      @UiNative.vstack(
+        width=(v * track_width).max(bar_h),
+        height=bar_h,
+        class="\{abs_pos(track_x0, cy - bar_h * 0.5)} bg-[\{bar_hex}] rounded-[\{px_str(bar_h * 0.5)}]",
+        testid="slider-fill-\{ch.key()}-\{entry.uid}",
+        [],
       ),
     )
   }
 
-  // NOW-edge marker at x = track_x1 (190pt).
+  // Status marker right of the track.
   if visual_blocked {
     kids.push(
       placed_box(
-        track_x1 - 7.0,
+        marker_x - 7.0,
         cy - 7.0,
         14.0,
         14.0,
@@ -369,7 +316,7 @@ fn device_row_node(
       @UiNative.vstack(
         width=10.0,
         height=10.0,
-        class="\{abs_pos(track_x1 - 5.0, cy - 5.0)} bg-[\{dot_hex}] rounded-[5px]",
+        class="\{abs_pos(marker_x - 5.0, cy - 5.0)} bg-[\{dot_hex}] rounded-[5px]",
         testid="marker-live-\{ch.key()}-\{entry.uid}",
         [],
       ),
@@ -379,7 +326,7 @@ fn device_row_node(
       @UiNative.vstack(
         width=9.0,
         height=9.0,
-        class="\{abs_pos(track_x1 - 4.5, cy - 4.5)} bg-[\{card_bg}] rounded-[4.5px] border-[1.3px] border-[\{phosphor_ring}]",
+        class="\{abs_pos(marker_x - 4.5, cy - 4.5)} bg-[\{card_bg}] rounded-[4.5px] border-[1.3px] border-[\{phosphor_ring}]",
         testid="marker-next-\{ch.key()}-\{entry.uid}",
         [],
       ),
@@ -464,12 +411,6 @@ fn device_row_node(
 pub fn popover_view(m : PopoverModel) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
   let w = m.world
   let lay = compute_layout(w, m.drag, committed=false)
-  let tl = timeline_layout(
-    w.history,
-    m.now_ms,
-    track_width,
-    tz_offset_min=m.tz_offset_min,
-  )
 
   let (in_ranked, in_blocked) = preview_lists(w, Input, m.drag)
   let (out_ranked, out_blocked) = preview_lists(w, Output, m.drag)
@@ -520,8 +461,7 @@ pub fn popover_view(m : PopoverModel) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
     )
   }
 
-  // Time axis row and footer status line.
-  time_axis_nodes(tl, lay.axis_y, children)
+  // Footer status line.
   children.push(
     placed_box(
       16.0,
@@ -545,7 +485,32 @@ pub fn popover_view(m : PopoverModel) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
 
   // Device rows: render stationary rows first, dragged row last so it floats on top.
   let mut dragged_node : @Ui.ViewNode[PopoverMsg, @Ui.NoEnv]? = None
-  let count_badges : Array[@Ui.ViewNode[PopoverMsg, @Ui.NoEnv]] = []
+  let push_row = fn(
+    ch : @core.Channel,
+    entry : @core.RankedEntry,
+    top : Double,
+    zone : RowZone,
+    idx : Int32,
+    live_uid : String?,
+    next_uid : String?,
+  ) {
+    let node = device_row_node(
+      m,
+      ch,
+      entry,
+      top,
+      zone,
+      idx,
+      live_uid,
+      next_uid,
+      lay.height,
+    )
+    match m.drag {
+      Some(d) if d.channel == ch && d.uid == entry.uid =>
+        dragged_node = Some(node)
+      _ => children.push(node)
+    }
+  }
   let push_rows = fn(
     ch : @core.Channel,
     sec : SectionLayout,
@@ -555,92 +520,15 @@ pub fn popover_view(m : PopoverModel) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
     next_uid : String?,
   ) {
     for i in 0..<ranked.length() {
-      let entry = ranked[i]
-      let rtop = sec.ranked_ys[i]
-      let node = device_row_node(
-        m,
-        tl,
-        ch,
-        entry,
-        rtop,
-        Rank,
-        i,
-        live_uid,
-        next_uid,
-        lay.height,
-      )
-      match m.drag {
-        Some(d) if d.channel == ch && d.uid == entry.uid =>
-          dragged_node = Some(node)
-        _ => {
-          children.push(node)
-          for c in tl.attempts_for(ch, entry.uid) {
-            if c.count > 1 {
-              let ax = track_x0 + c.x
-              count_badges.push(
-                placed_box(
-                  ax - 16.0,
-                  (rtop + ranked_row_h * 0.5 - 16.5).max(0.0),
-                  32.0,
-                  11.0,
-                  justify=Center,
-                  key="attempt-count-\{ch.key()}-\{entry.uid}-\{c.time_ms}",
-                  testid="attempt-count-\{ch.key()}-\{entry.uid}",
-                  [ink_text("×\{c.count}", 9.0, accent_red, weight=Medium)],
-                ),
-              )
-            }
-          }
-        }
-      }
+      push_row(ch, ranked[i], sec.ranked_ys[i], Rank, i, live_uid, next_uid)
     }
     for k in 0..<blocked.length() {
-      let entry = blocked[k]
-      let btop = sec.blocked_ys[k]
-      let node = device_row_node(
-        m,
-        tl,
-        ch,
-        entry,
-        btop,
-        Block,
-        k,
-        live_uid,
-        next_uid,
-        lay.height,
-      )
-      match m.drag {
-        Some(d) if d.channel == ch && d.uid == entry.uid =>
-          dragged_node = Some(node)
-        _ => {
-          children.push(node)
-          for c in tl.attempts_for(ch, entry.uid) {
-            if c.count > 1 {
-              let ax = track_x0 + c.x
-              count_badges.push(
-                placed_box(
-                  ax - 16.0,
-                  (btop + blocked_row_h * 0.5 - 16.5).max(0.0),
-                  32.0,
-                  11.0,
-                  justify=Center,
-                  key="attempt-count-\{ch.key()}-\{entry.uid}-\{c.time_ms}",
-                  testid="attempt-count-\{ch.key()}-\{entry.uid}",
-                  [ink_text("×\{c.count}", 9.0, accent_red, weight=Medium)],
-                ),
-              )
-            }
-          }
-        }
-      }
+      push_row(ch, blocked[k], sec.blocked_ys[k], Block, k, live_uid, next_uid)
     }
   }
 
   push_rows(Input, lay.input, in_ranked, in_blocked, in_live, in_next)
   push_rows(Output, lay.output, out_ranked, out_blocked, out_live, out_next)
-  for badge in count_badges {
-    children.push(badge)
-  }
   if dragged_node is Some(dn) {
     children.push(dn)
   }
