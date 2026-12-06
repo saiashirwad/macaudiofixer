@@ -1,6 +1,6 @@
 ///|
 /// Anchored floating popover (`NSPanel`) hosting `@ui.popover_app`, with native
-/// mouse click/drag-to-reorder/drag-to-block, hover tracking, 60fps spring
+/// mouse click/drag-to-reorder/drag-to-block, volume slider drags, hover tracking, 60fps spring
 /// layout animations, outside-click dismissal, and keyboard shortcuts (`Esc`,
 /// `⌘Z` Undo, `Backspace` to forget hovered offline device).
 
@@ -275,6 +275,8 @@ pub fn Popover::new(
   let visible : Ref[Bool] = { val: false, }
   let drag_state : Ref[DragState?] = { val: None, }
   let last_hover : Ref[(@core.Channel, String)?] = { val: None, }
+  let last_hover_track : Ref[Bool] = { val: false, }
+  let volume_drag : Ref[(@core.Channel, String)?] = { val: None, }
 
   let base = surface.host_ops()
   let root_ops = @UiNativeReconciler.HostOps::make(
@@ -355,7 +357,7 @@ pub fn Popover::new(
   }
 
   // Local mouse monitor for row click-to-hold/unblock, drag-to-reorder/block,
-  // and hover footer copy. Section header "Back to auto" pills pass straight
+  // volume slider drags (pointer over the track), and hover footer copy. Section header "Back to auto" pills pass straight
   // through to their native `pressable`.
   let mouse_mask = @AppKit.NSEventMask::left_mouse_down() |
     @AppKit.NSEventMask::left_mouse_dragged() |
@@ -383,23 +385,53 @@ pub fn Popover::new(
       let y_from_top = cur_h - loc.y
       let w = last_world.val
 
-      if ev_type == @AppKit.NSEventType::mouse_moved() {
+      let update_hover = fn() {
         let hov : (@core.Channel, String)? = if in_bounds {
           @ui.row_hit_at_y(w, y_from_top).map(fn(hit) { (hit.channel, hit.uid) })
         } else {
           None
         }
-        if hov != last_hover.val {
+        let on_track = hov is Some(_) && @ui.in_slider_x(loc.x)
+        if hov != last_hover.val || on_track != last_hover_track.val {
           last_hover.val = hov
-          root.send(@ui.SetHover(hov))
+          last_hover_track.val = on_track
+          root.send(
+            if on_track {
+              @ui.SetTrackHover(hov)
+            } else {
+              @ui.SetHover(hov)
+            },
+          )
           root.flush()
         }
+      }
+
+      if ev_type == @AppKit.NSEventType::mouse_moved() {
+        update_hover()
         return Some(ev)
       }
 
       if ev_type == @AppKit.NSEventType::left_mouse_down() {
         drag_state.val = None
-        if in_bounds && @ui.row_hit_at_y(w, y_from_top) is Some(hit) {
+        volume_drag.val = None
+        let hit_opt = if in_bounds {
+          @ui.row_hit_at_y(w, y_from_top)
+        } else {
+          None
+        }
+        // Pressing on a slider's track sets the volume right away and keeps
+        // following horizontal drags; name/marker presses stay hold/reorder.
+        if hit_opt is Some(hit) &&
+          @ui.in_slider_x(loc.x) &&
+          @ui.slider_volume(w, hit.channel, hit.uid) is Some(_) {
+          volume_drag.val = Some((hit.channel, hit.uid))
+          root.send(
+            @ui.VolumeDrag(hit.channel, hit.uid, @ui.volume_at_x(loc.x)),
+          )
+          root.flush()
+          return None
+        }
+        if hit_opt is Some(hit) {
           drag_state.val = Some({
             channel: hit.channel,
             uid: hit.uid,
@@ -415,6 +447,11 @@ pub fn Popover::new(
       }
 
       if ev_type == @AppKit.NSEventType::left_mouse_dragged() {
+        if volume_drag.val is Some((ch, uid)) {
+          root.send(@ui.VolumeDrag(ch, uid, @ui.volume_at_x(loc.x)))
+          root.flush()
+          return None
+        }
         if drag_state.val is Some(ds) {
           let dx = loc.x - ds.start_x
           let dy = y_from_top - ds.start_y
@@ -461,6 +498,13 @@ pub fn Popover::new(
       }
 
       if ev_type == @AppKit.NSEventType::left_mouse_up() {
+        if volume_drag.val is Some(_) {
+          volume_drag.val = None
+          root.send(@ui.VolumeDragEnd)
+          root.flush()
+          update_hover()
+          return None
+        }
         if drag_state.val is Some(ds) {
           drag_state.val = None
           if ds.active {
@@ -550,6 +594,7 @@ pub fn Popover::render_at(
     if self.visible.val {
       self.visible.val = false
       self.root.send(@ui.SetHover(None))
+      self.root.send(@ui.VolumeDragEnd)
       self.root.send(@ui.DragCancel)
       self.root.flush()
       self.win.order_out()

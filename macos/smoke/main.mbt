@@ -4,6 +4,7 @@
 ///|
 struct MockHost {
   defaults_set : Array[(@core.Channel, UInt32)]
+  volumes_set : Array[(@core.Channel, UInt32, Double)]
   saved_configs : Array[String]
   saved_histories : Array[String]
   login_changes : Array[Bool]
@@ -15,6 +16,7 @@ struct MockHost {
 fn MockHost::new() -> MockHost {
   {
     defaults_set: [],
+    volumes_set: [],
     saved_configs: [],
     saved_histories: [],
     login_changes: [],
@@ -26,6 +28,11 @@ fn MockHost::new() -> MockHost {
 ///|
 impl @host.Host for MockHost with fn set_system_default(self, ch, id) {
   self.defaults_set.push((ch, id))
+}
+
+///|
+impl @host.Host for MockHost with fn set_device_volume(self, ch, id, volume) {
+  self.volumes_set.push((ch, id, volume))
 }
 
 ///|
@@ -67,6 +74,34 @@ fn run_bridge_check() -> Unit {
 }
 
 ///|
+/// Read every real device's volume through the bridge (snapshot path and the
+/// direct getter). Read-only: never writes a real device's volume.
+fn check_real_volumes_read_only() -> Unit {
+  let mut adjustable = 0
+  let mut fixed = 0
+  for ch in @core.Channel::all() {
+    for d in @sys.audio_devices(ch) {
+      match (d.volume, @sys.audio_device_volume(ch, d.id)) {
+        (Some(v), Some(_)) if v >= 0.0 && v <= 1.0 => adjustable += 1
+        (None, None) => {
+          fixed += 1
+          println("  no volume control: \{ch.label()} \{d.name}")
+        }
+        (snap, direct) => {
+          @sys.eprintln(
+            "Integration smoke failed: \{ch.label()} \{d.name} volume snapshot and direct read disagree (\{snap is Some(_)} vs \{direct is Some(_)})",
+          )
+          @sys.exit_process(1)
+        }
+      }
+    }
+  }
+  println(
+    "Volume read ok: \{adjustable} adjustable, \{fixed} without volume control",
+  )
+}
+
+///|
 fn run_integration_smoke() -> Unit {
   let tmp = @host.mkdtemp("macaudiofixer-smoke") catch {
     err => {
@@ -85,8 +120,20 @@ fn run_integration_smoke() -> Unit {
     @core.HardwareSnapshot(
       channel=Input,
       devices=[
-        { id: 10U, uid: "shure", name: "Shure MV7", transport: Usb, },
-        { id: 20U, uid: "airpods", name: "AirPods Pro", transport: Bluetooth, },
+        {
+          id: 10U,
+          uid: "shure",
+          name: "Shure MV7",
+          transport: Usb,
+          volume: Some(0.5),
+        },
+        {
+          id: 20U,
+          uid: "airpods",
+          name: "AirPods Pro",
+          transport: Bluetooth,
+          volume: None,
+        },
       ],
       default_id=10U,
       now_ms=now - 5000L,
@@ -98,14 +145,35 @@ fn run_integration_smoke() -> Unit {
     @core.HardwareSnapshot(
       channel=Input,
       devices=[
-        { id: 10U, uid: "shure", name: "Shure MV7", transport: Usb, },
-        { id: 20U, uid: "airpods", name: "AirPods Pro", transport: Bluetooth, },
+        {
+          id: 10U,
+          uid: "shure",
+          name: "Shure MV7",
+          transport: Usb,
+          volume: Some(0.5),
+        },
+        {
+          id: 20U,
+          uid: "airpods",
+          name: "AirPods Pro",
+          transport: Bluetooth,
+          volume: None,
+        },
       ],
       default_id=20U,
       now_ms=now - 1000L,
       is_device_list_change=false,
     ),
   )
+
+  // Slider writes go through the Host (the mock here), never real hardware.
+  ctrl.send(@core.UserSetVolume(channel=Input, uid="shure", volume=0.25))
+  guard mock.volumes_set == [(@core.Input, 10U, 0.25)] &&
+    ctrl.world.input.connected_by_uid("shure").unwrap().volume == Some(0.25) else {
+    @sys.eprintln("Integration smoke failed: UserSetVolume did not reach host")
+    @sys.exit_process(1)
+  }
+  check_real_volumes_read_only()
 
   guard mock.renders >= 3 &&
     mock.quits == 0 &&
@@ -200,36 +268,42 @@ fn demo_world_busy_morning() -> (@core.World, Int64) {
     uid: "shure",
     name: "Shure MV7",
     transport: Usb,
+    volume: Some(0.72),
   }
   let mbmic : @core.ConnectedDevice = {
     id: 20U,
     uid: "mbmic",
     name: "MacBook Pro Mic",
     transport: BuiltIn,
+    volume: Some(0.45),
   }
   let podsmic : @core.ConnectedDevice = {
     id: 30U,
     uid: "podsmic",
     name: "AirPods Pro",
     transport: Bluetooth,
+    volume: Some(0.9),
   }
   let pods : @core.ConnectedDevice = {
     id: 40U,
     uid: "pods",
     name: "AirPods Pro",
     transport: Bluetooth,
+    volume: Some(0.62),
   }
   let studio : @core.ConnectedDevice = {
     id: 50U,
     uid: "studio",
     name: "Studio Display",
     transport: Display,
+    volume: None,
   }
   let spk : @core.ConnectedDevice = {
     id: 60U,
     uid: "spk",
     name: "MacBook Pro Speakers",
     transport: BuiltIn,
+    volume: Some(0.35),
   }
   let history : Array[@core.RoutingEvent] = [
     mk_ev(
@@ -382,6 +456,17 @@ fn demo_world_drag_to_block() -> (@core.World, Int64, @ui.DragPreview) {
 }
 
 ///|
+/// Output's AirPods slider mid-drag at 80% (world already reflects the write).
+fn demo_world_slider_drag() -> (@core.World, Int64) {
+  let (base, now) = demo_world_busy_morning()
+  let (w, _) = @core.step(
+    base,
+    UserSetVolume(channel=Output, uid="pods", volume=0.8),
+  )
+  (w, now)
+}
+
+///|
 fn demo_world_takeover_burst() -> (@core.World, Int64) {
   let (base, now) = demo_world_busy_morning()
   let burst_history : Array[@core.RoutingEvent] = [
@@ -485,13 +570,32 @@ fn run_ui_smoke(app : @AppKit.NSApplication, args : Array[String]) -> Unit {
   timers.after(0.15, fn() {
     let cs = pop.surface()
 
-    // 1. Normal state with a blocked takeover (Busy morning scenario)
+    let expect = fn(ok : Bool, what : String) {
+      if !ok {
+        @sys.eprintln("UI smoke failed: \{what}")
+        @sys.exit_process(1)
+      }
+    }
+
+    // 1. Normal state: sliders at varied volumes, Studio Display has none.
     let (w_normal, now_normal) = demo_world_busy_morning()
     pop.render_at(w_normal, now_ms=now_normal, tz_offset_min=0)
-    if cs.frame_by_testid("popover-root") is None {
-      @sys.eprintln("UI smoke failed: popover-root missing")
-      @sys.exit_process(1)
-    }
+    expect(
+      cs.frame_by_testid("popover-root") is Some(_),
+      "popover-root missing",
+    )
+    expect(
+      cs.frame_by_testid("slider-fill-output-pods") is Some(_),
+      "live output slider missing",
+    )
+    expect(
+      cs.frame_by_testid("slider-fill-output-studio") is None,
+      "slider drawn for a device without volume",
+    )
+    expect(
+      cs.frame_by_testid("slider-fill-input-podsmic") is None,
+      "slider drawn on a blocked row",
+    )
     if !cs.capture_window_png("\{shot_dir}/popover-normal.png") {
       @sys.eprintln("UI smoke failed: capture popover-normal.png")
       @sys.exit_process(1)
@@ -509,7 +613,22 @@ fn run_ui_smoke(app : @AppKit.NSApplication, args : Array[String]) -> Unit {
       @sys.exit_process(1)
     }
 
-    // 3. Dragging-to-block (Output has no blocked rows, dashed "Drop to block" slot active)
+    // 3. Dragging the AirPods output slider: footer reports the volume.
+    let (w_slide, now_slide) = demo_world_slider_drag()
+    pop.render_at(w_slide, now_ms=now_slide, tz_offset_min=0)
+    pop.send_ui(@ui.VolumeDrag(Output, "pods", 0.8))
+    expect(
+      cs.text_by_testid("footer-status") == Some("AirPods Pro volume · 80%"),
+      "slider drag footer: \{cs.text_by_testid("footer-status").unwrap_or("")}",
+    )
+    if !cs.capture_window_png("\{shot_dir}/popover-slider-drag.png") {
+      @sys.eprintln("UI smoke failed: capture popover-slider-drag.png")
+      @sys.exit_process(1)
+    }
+    pop.send_ui(@ui.VolumeDragEnd)
+    pop.send_ui(@ui.SetHover(None))
+
+    // 4. Dragging-to-block (Output has no blocked rows, dashed "Drop to block" slot active)
     let (w_drag, now_drag, drag) = demo_world_drag_to_block()
     pop.render_at(w_drag, now_ms=now_drag, tz_offset_min=0, drag=Some(drag))
     if cs.frame_by_testid("drop-to-block-output") is None {
@@ -521,9 +640,14 @@ fn run_ui_smoke(app : @AppKit.NSApplication, args : Array[String]) -> Unit {
       @sys.exit_process(1)
     }
 
-    // 4. Takeover burst (×4 merged cluster + 3h break)
+    // 5. Takeover burst: footer counts the 4 attempts.
     let (w_burst, now_burst) = demo_world_takeover_burst()
     pop.render_at(w_burst, now_ms=now_burst, tz_offset_min=0)
+    expect(
+      cs.text_by_testid("footer-status") ==
+      Some("Kept AirPods Pro from taking the mic 4× · 9:57"),
+      "burst footer: \{cs.text_by_testid("footer-status").unwrap_or("")}",
+    )
     if !cs.capture_window_png("\{shot_dir}/popover-burst.png") {
       @sys.eprintln("UI smoke failed: capture popover-burst.png")
       @sys.exit_process(1)

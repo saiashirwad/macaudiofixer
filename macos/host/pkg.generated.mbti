@@ -45,6 +45,7 @@ pub fn AppController::handle_ui_out(Self, @ui.Out) -> Unit
 pub fn AppController::load_config(Self) -> Unit
 pub fn AppController::load_history(Self) -> Unit
 pub fn AppController::new(config_path~ : String, host~ : &Host) -> Self
+pub fn AppController::refresh_volume(Self, @core.Channel, UInt32) -> Unit
 pub fn AppController::send(Self, @core.Event) -> Unit
 pub fn AppController::sync_all_hardware(Self, is_device_list_change~ : Bool) -> Unit
 pub fn AppController::sync_hardware(Self, @core.Channel, is_device_list_change~ : Bool) -> Unit
@@ -80,6 +81,7 @@ pub fn Timers::new() -> Self
 // Traits
 pub(open) trait Host {
   fn set_system_default(Self, @core.Channel, UInt32) -> Unit
+  fn set_device_volume(Self, @core.Channel, UInt32, Double) -> Unit
   fn save_config(Self, String) -> Unit
   fn save_history(Self, String) -> Unit
   fn set_launch_at_login(Self, Bool) -> Unit

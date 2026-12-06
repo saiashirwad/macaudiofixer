@@ -306,6 +306,27 @@ fn move_entry(
 }
 
 ///|
+/// Replace the volume of connected device `uid` in `ch`; `None` when the device
+/// is not connected.
+fn with_device_volume(
+  world : World,
+  ch : Channel,
+  uid : String,
+  volume : Double?,
+) -> World? {
+  let st = world.channel(ch)
+  guard st.connected_by_uid(uid) is Some(_) else { return None }
+  let connected = st.connected.map(fn(d) {
+    if d.uid == uid {
+      { ..d, volume, }
+    } else {
+      d
+    }
+  })
+  Some(world.with_channel(ch, { ..st, connected, }))
+}
+
+///|
 pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
   match event {
     HardwareSnapshot(
@@ -790,5 +811,28 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
         Some(u) if now_ms >= u.expires_at_ms => ({ ..world, undo: None, }, [])
         _ => (world, [])
       }
+    VolumeObserved(channel~, uid~, volume~) => {
+      let v = volume.map(fn(x) { x.max(0.0).min(1.0) })
+      match world.channel(channel).connected_by_uid(uid) {
+        Some(d) if d.volume != v =>
+          (with_device_volume(world, channel, uid, v).unwrap_or(world), [])
+        _ => (world, [])
+      }
+    }
+    UserSetVolume(channel~, uid~, volume~) => {
+      let st = world.channel(channel)
+      // Only connected, non-blocked devices with a settable volume have a slider.
+      guard st.connected_by_uid(uid) is Some(d) &&
+        d.volume is Some(cur) &&
+        !st.is_uid_blocked(uid) else {
+        return (world, [])
+      }
+      let v = volume.max(0.0).min(1.0)
+      guard v != cur else { return (world, []) }
+      (
+        with_device_volume(world, channel, uid, Some(v)).unwrap_or(world),
+        [SetDeviceVolume(channel~, device_id=d.id, volume=v)],
+      )
+    }
   }
 }

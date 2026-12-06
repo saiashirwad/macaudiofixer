@@ -98,6 +98,33 @@ pub fn latest_takeover(
 }
 
 ///|
+/// Takeover attempts by the same device within this span of the latest one are
+/// reported together ("… 3× · 12:43").
+pub let takeover_burst_ms : Int64 = 90_000L
+
+///|
+/// Latest blocked takeover plus how many attempts the same device made on the
+/// same channel within `takeover_burst_ms` before it (including itself).
+pub fn latest_takeover_burst(
+  events : Array[RoutingEvent],
+  now_ms : Int64,
+) -> (RoutingEvent, Int32)? {
+  guard latest_takeover(events, now_ms) is Some(last) else { return None }
+  let since = last.time_ms - takeover_burst_ms
+  let mut count = 0
+  for ev in events {
+    if ev.kind == TakeoverBlocked &&
+      ev.channel == last.channel &&
+      ev.device_uid == last.device_uid &&
+      ev.time_ms >= since &&
+      ev.time_ms <= last.time_ms {
+      count += 1
+    }
+  }
+  Some((last, count))
+}
+
+///|
 fn toml_string_array(items : Array[String]) -> String {
   let buf = StringBuilder()
   buf.write_char('[')

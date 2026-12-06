@@ -104,6 +104,9 @@ pub(all) struct ConnectedDevice {
   uid : String
   name : String
   transport : Transport
+  /// Volume scalar (0.0–1.0) in this channel's scope, or `None` when the
+  /// device exposes no settable volume control.
+  volume : Double?
 }
 
 ///|
@@ -448,6 +451,10 @@ pub(all) enum Event {
   SetPopoverOpen(Bool)
   Undo(now_ms~ : Int64)
   Tick(now_ms~ : Int64)
+  /// CoreAudio reported a (possibly external) volume change for a device.
+  VolumeObserved(channel~ : Channel, uid~ : String, volume~ : Double?)
+  /// The user dragged a device's volume slider.
+  UserSetVolume(channel~ : Channel, uid~ : String, volume~ : Double)
 }
 
 ///|
@@ -457,4 +464,5 @@ pub(all) enum Effect {
   PersistConfig
   PersistHistory
   ApplyLaunchAtLogin(Bool)
+  SetDeviceVolume(channel~ : Channel, device_id~ : UInt32, volume~ : Double)
 }

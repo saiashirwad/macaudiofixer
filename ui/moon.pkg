@@ -1,5 +1,4 @@
 import {
-  "moonbitlang/core/math",
   "texoport/macaudiofixer/core",
   "opraying/ui/Ui",
   "opraying/ui-native/UiNative",

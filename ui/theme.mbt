@@ -1,6 +1,5 @@
 ///|
-/// Visual tokens and pure `UiNative` styling helpers matching the approved
-/// event-timeline popover design (`events.html`).
+/// Visual tokens and pure `UiNative` styling helpers for the priority popover.
 
 ///|
 let card_bg : String = "#1C1E21"
@@ -18,7 +17,7 @@ let ink_tertiary : String = "#858D95"
 let ink_muted : String = "#5C636B"
 
 ///|
-/// Live device bar and NOW dot.
+/// Live device slider fill and dot.
 let phosphor : String = "#5CE8F5"
 
 ///|
@@ -26,7 +25,7 @@ let phosphor : String = "#5CE8F5"
 let phosphor_ring : String = "#5CE8F5AA"
 
 ///|
-/// Held device bar, NOW dot, and "Back to auto" pill text.
+/// Held device slider fill and dot, and "Back to auto" pill text.
 let accent_amber : String = "#F5A623"
 
 ///|
@@ -34,7 +33,7 @@ let accent_amber : String = "#F5A623"
 let amber_pill_bg : String = "#F5A62324"
 
 ///|
-/// Takeover attempt triangle, ×N count, and active drop-to-block slot.
+/// Active drop-to-block slot.
 let accent_red : String = "#FF6B5E"
 
 ///|
@@ -43,6 +42,10 @@ let accent_red_soft : String = "#FF6B5EAA"
 ///|
 /// Connected (non-live) hairline (~18% white).
 let track_connected : String = "#FFFFFF2E"
+
+///|
+/// Slider fill for connected devices that aren't live (hue means live/held only).
+let slider_idle : String = "#FFFFFF40"
 
 ///|
 /// Blocked row connected hairline (~10% white).
@@ -90,6 +93,8 @@ fn ink_text(
   ink : String,
   weight~ : @UiNative.FontWeight = Regular,
   align~ : @UiNative.Align = Start,
+  wrap? : @UiNative.WrapMode,
+  max_width? : Double,
   testid? : String,
 ) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
   @UiNative.label(
@@ -97,62 +102,10 @@ fn ink_text(
     font_size=size,
     weight~,
     align~,
+    wrap?,
+    max_width?,
     class="text-[\{ink}]",
     testid?,
-  )
-}
-
-///|
-fn keep_native_font(
-  node : @Ui.ViewNode[PopoverMsg, @Ui.NoEnv],
-) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
-  match node.to_vnode() {
-    Element(tag~, key~, attrs~, dyn_attrs~, props~, children~, ..) => {
-      let mut b : @Ui.ViewBuilder[PopoverMsg, @Ui.NoEnv] = @Ui.ViewBuilder::make(
-        tag,
-      )
-      if key is Some(k) {
-        b = b.key(k)
-      }
-      for pair in attrs {
-        b = b.attr(pair.0, pair.1)
-      }
-      for pair in dyn_attrs {
-        b = b.dyn_attr(pair.0, pair.1)
-      }
-      for pair in props {
-        match pair.1 {
-          Str(s) => b = b.prop_str(pair.0, s)
-          Bool(flag) => b = b.prop_bool(pair.0, flag)
-          Num(n) => b = b.prop_num(pair.0, n)
-        }
-      }
-      b = b.prop_str("chrome", "system:glass")
-      b.children(children.map(fn(c) { @Ui.ViewNode::from_vnode(c) }))
-    }
-    _ => node
-  }
-}
-
-///|
-fn mono_text(
-  text : String,
-  size : Double,
-  ink : String,
-  weight~ : @UiNative.FontWeight = Medium,
-  testid? : String,
-) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
-  // Explicit hex ink: semantic color tokens resolve differently across
-  // ui-native versions, which turned the axis labels white in 0.8.2.
-  keep_native_font(
-    @UiNative.label(
-      text,
-      role=Mono,
-      font_size=size,
-      weight~,
-      class="text-[\{ink}]",
-      testid?,
-    ),
   )
 }
 

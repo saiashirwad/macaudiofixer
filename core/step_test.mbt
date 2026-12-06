@@ -9,8 +9,9 @@ fn dev(
   uid : String,
   name : String,
   transport~ : @core.Transport = BuiltIn,
+  volume~ : Double? = None,
 ) -> @core.ConnectedDevice {
-  { id, uid, name, transport, }
+  { id, uid, name, transport, volume, }
 }
 
 ///|
@@ -482,4 +483,127 @@ test "history TOML round-trip preserves events, snapshots, and escaped strings" 
   let text = @core.serialize_history(events)
   let parsed = @core.parse_history(text)
   assert_eq(parsed, events)
+}
+
+///|
+fn volume_world() -> @core.World {
+  let (w, _) = @core.step(
+    @core.World::default(),
+    HardwareSnapshot(
+      channel=Output,
+      devices=[
+        dev(40U, "pods", "AirPods Pro", transport=Bluetooth, volume=Some(0.5)),
+        dev(50U, "hdmi", "LG TV", transport=Display),
+      ],
+      default_id=40U,
+      now_ms=1000L,
+      is_device_list_change=true,
+    ),
+  )
+  w
+}
+
+///|
+test "hardware snapshot carries per-device volume" {
+  let w = volume_world()
+  assert_eq(w.output.connected_by_uid("pods").unwrap().volume, Some(0.5))
+  assert_eq(w.output.connected_by_uid("hdmi").unwrap().volume, None)
+}
+
+///|
+test "volume observed updates the device without side effects" {
+  let w = volume_world()
+  let (w1, eff) = @core.step(
+    w,
+    VolumeObserved(channel=Output, uid="pods", volume=Some(0.8)),
+  )
+  assert_eq(eff, [])
+  assert_eq(w1.output.connected_by_uid("pods").unwrap().volume, Some(0.8))
+  // Out-of-range values clamp; unknown devices are ignored.
+  let (w2, _) = @core.step(
+    w1,
+    VolumeObserved(channel=Output, uid="pods", volume=Some(1.4)),
+  )
+  assert_eq(w2.output.connected_by_uid("pods").unwrap().volume, Some(1.0))
+  let (w3, eff3) = @core.step(
+    w2,
+    VolumeObserved(channel=Output, uid="ghost", volume=Some(0.1)),
+  )
+  assert_eq(w3, w2)
+  assert_eq(eff3, [])
+}
+
+///|
+test "user set volume clamps, updates, and asks the host to apply it" {
+  let w = volume_world()
+  let (w1, eff) = @core.step(
+    w,
+    UserSetVolume(channel=Output, uid="pods", volume=0.62),
+  )
+  assert_eq(eff, [SetDeviceVolume(channel=Output, device_id=40U, volume=0.62)])
+  assert_eq(w1.output.connected_by_uid("pods").unwrap().volume, Some(0.62))
+  let (w2, eff2) = @core.step(
+    w1,
+    UserSetVolume(channel=Output, uid="pods", volume=-3.0),
+  )
+  assert_eq(eff2, [SetDeviceVolume(channel=Output, device_id=40U, volume=0.0)])
+  assert_eq(w2.output.connected_by_uid("pods").unwrap().volume, Some(0.0))
+  // Same value again is a no-op.
+  let (_, eff3) = @core.step(
+    w2,
+    UserSetVolume(channel=Output, uid="pods", volume=0.0),
+  )
+  assert_eq(eff3, [])
+}
+
+///|
+test "user set volume ignores devices without volume, offline, or blocked" {
+  let w = volume_world()
+  let (w1, eff1) = @core.step(
+    w,
+    UserSetVolume(channel=Output, uid="hdmi", volume=0.3),
+  )
+  assert_eq(eff1, [])
+  assert_eq(w1, w)
+  let (_, eff2) = @core.step(
+    w,
+    UserSetVolume(channel=Output, uid="ghost", volume=0.3),
+  )
+  assert_eq(eff2, [])
+  let (wb, _) = @core.step(
+    w,
+    BlockDevice(channel=Output, uid="pods", now_ms=2000L),
+  )
+  let (_, eff3) = @core.step(
+    wb,
+    UserSetVolume(channel=Output, uid="pods", volume=0.3),
+  )
+  assert_eq(eff3, [])
+}
+
+///|
+test "latest_takeover_burst counts same-device attempts within 90s" {
+  let mk = fn(t : Int64, uid : String) -> @core.RoutingEvent {
+    {
+      time_ms: t,
+      channel: Input,
+      kind: TakeoverBlocked,
+      device_uid: uid,
+      device_name: uid,
+      input_snap: @core.ChannelSnapshot::empty(),
+      output_snap: @core.ChannelSnapshot::empty(),
+    }
+  }
+  let now = 10_000_000L
+  let events = [
+    mk(now - 600_000L, "rockerz"),
+    mk(now - 100_000L, "rockerz"),
+    mk(now - 60_000L, "pods"),
+    mk(now - 40_000L, "rockerz"),
+    mk(now - 20_000L, "rockerz"),
+  ]
+  let (last, count) = @core.latest_takeover_burst(events, now).unwrap()
+  assert_eq(last.time_ms, now - 20_000L)
+  assert_eq(count, 3)
+  assert_eq(@core.latest_takeover_burst([], now), None)
 }

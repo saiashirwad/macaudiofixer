@@ -7,6 +7,8 @@ pub(all) enum NativeEvent {
   AudioDevicesChanged
   DefaultInputChanged
   DefaultOutputChanged
+  /// A watched device's VolumeScalar changed (volume keys, System Settings, us).
+  VolumeChanged(@core.Channel, UInt32)
   TrayClick
   TrayOptionClick
   TrayPause
@@ -19,6 +21,10 @@ let pending_events : Array[NativeEvent] = []
 
 ///|
 let audio_subs : Array[@Objc2Runtime.Subscription] = []
+
+///|
+/// Volume listeners per watched device, keyed by `"<channel>:<device id>"`.
+let volume_subs : Map[String, Array[@Objc2Runtime.Subscription]] = Map([])
 
 ///|
 let tray_item : Ref[@AppKit.SystemTrayItem?] = { val: None, }
@@ -171,9 +177,122 @@ pub fn audio_devices(ch : @core.Channel) -> Array[@core.ConnectedDevice] {
       Some(raw) => transport_from_fourcc(raw)
       None => @core.Transport::from_code(0)
     }
-    out.push({ id, uid, name, transport, })
+    let volume = audio_device_volume(ch, id)
+    out.push({ id, uid, name, transport, volume, })
   }
   out
+}
+
+///|
+/// Volume is a control property: reading, writing, or listening to it never
+/// starts device IO, so it can't flip a Bluetooth headset into HFP mode.
+fn volume_address(
+  ch : @core.Channel,
+  element : UInt32,
+) -> @CoreAudio.AudioObjectPropertyAddress {
+  let scope = match ch {
+    Input => @CoreAudio.kAudioObjectPropertyScopeInput
+    Output => @CoreAudio.kAudioObjectPropertyScopeOutput
+  }
+  @CoreAudio.AudioObjectPropertyAddress::new(
+    @CoreAudio.kAudioDevicePropertyVolumeScalar,
+    scope~,
+    element~,
+  )
+}
+
+///|
+fn volume_settable(id : UInt32, ch : @core.Channel, element : UInt32) -> Bool {
+  let a = volume_address(ch, element)
+  let addr = (a.selector, a.scope, a.element)
+  let has = @CoreAudio.audio_object_has_property(id, addr) catch { _ => false }
+  has &&
+  (@CoreAudio.audio_object_is_property_settable(id, addr) catch { _ => false })
+}
+
+///|
+/// Elements carrying the device's adjustable volume: the main element when it
+/// is settable, otherwise whichever of channels 1 and 2 are; empty if none.
+fn volume_elements(id : UInt32, ch : @core.Channel) -> Array[UInt32] {
+  if volume_settable(id, ch, 0U) {
+    return [0U]
+  }
+  [1U, 2U].filter(fn(e) { volume_settable(id, ch, e) })
+}
+
+///|
+/// Read a device's volume scalar (0.0–1.0) in the channel's scope, averaging
+/// channel elements when there's no main element. `None` = not adjustable.
+pub fn audio_device_volume(ch : @core.Channel, id : UInt32) -> Double? {
+  let elements = volume_elements(id, ch)
+  let mut sum = 0.0
+  let mut n = 0
+  for e in elements {
+    // `VolumeScalar` is a Float32; the u32 accessor reads the same 4 bytes.
+    if @CoreAudio.audio_get_property_u32(id, volume_address(ch, e))
+      is Some(bits) {
+      sum += Float::reinterpret_from_uint(bits).to_double()
+      n += 1
+    }
+  }
+  if n == 0 {
+    None
+  } else {
+    Some((sum / n.to_double()).max(0.0).min(1.0))
+  }
+}
+
+///|
+/// Set a device's volume scalar on every element that carries it.
+pub fn audio_set_device_volume(
+  ch : @core.Channel,
+  id : UInt32,
+  volume : Double,
+) -> Bool {
+  let bits = Float::from_double(volume.max(0.0).min(1.0)).reinterpret_as_uint()
+  let elements = volume_elements(id, ch)
+  let mut ok = !elements.is_empty()
+  for e in elements {
+    if @CoreAudio.audio_set_property_u32(id, volume_address(ch, e), bits) != 0 {
+      ok = false
+    }
+  }
+  ok
+}
+
+///|
+/// Keep exactly one set of VolumeScalar listeners per device in `ids` for `ch`:
+/// listeners for devices no longer present are removed, new ones added.
+pub fn audio_watch_volumes(ch : @core.Channel, ids : Array[UInt32]) -> Unit {
+  let prefix = "\{ch.key()}:"
+  let keep = ids.map(fn(id) { "\{prefix}\{id}" })
+  let stale = volume_subs
+    .keys()
+    .filter(fn(k) { k.has_prefix(prefix) && !keep.contains(k) })
+    .collect()
+  for k in stale {
+    if volume_subs.get(k) is Some(subs) {
+      for sub in subs {
+        sub.cancel()
+      }
+    }
+    volume_subs.remove(k)
+  }
+  for i in 0..<ids.length() {
+    let id = ids[i]
+    if volume_subs.contains(keep[i]) {
+      continue
+    }
+    let subs = volume_elements(id, ch).map(fn(e) {
+      @CoreAudio.on_audio_property_changed(
+        id,
+        volume_address(ch, e),
+        fn(_) { push_event(VolumeChanged(ch, id)) },
+        on_main=true,
+      )
+    })
+    volume_subs.set(keep[i], subs)
+  }
 }
 
 ///|

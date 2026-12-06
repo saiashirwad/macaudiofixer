@@ -71,6 +71,8 @@ pub fn AppController::send(self : AppController, raw_ev : @core.Event) -> Unit {
     match eff {
       SetSystemDefault(channel~, device_id~) =>
         self.host.set_system_default(channel, device_id)
+      SetDeviceVolume(channel~, device_id~, volume~) =>
+        self.host.set_device_volume(channel, device_id, volume)
       PersistConfig => {
         let cfg = @core.SavedConfig::from_world(self.world)
         self.host.save_config(@core.serialize_config(cfg))
@@ -102,6 +104,7 @@ pub fn AppController::sync_hardware(
 ) -> Unit {
   let devices = @sys.audio_devices(ch)
   let default_id = @sys.audio_default_device(ch)
+  @sys.audio_watch_volumes(ch, devices.map(fn(d) { d.id }))
   self.send(
     HardwareSnapshot(
       channel=ch,
@@ -111,6 +114,20 @@ pub fn AppController::sync_hardware(
       is_device_list_change~,
     ),
   )
+}
+
+///|
+/// Re-read one device's volume after CoreAudio reported a change.
+pub fn AppController::refresh_volume(
+  self : AppController,
+  ch : @core.Channel,
+  id : UInt32,
+) -> Unit {
+  guard self.world.channel(ch).connected_by_id(id) is Some(d) else { return }
+  let volume = @sys.audio_device_volume(ch, id)
+  if volume != d.volume {
+    self.send(VolumeObserved(channel=ch, uid=d.uid, volume~))
+  }
 }
 
 ///|

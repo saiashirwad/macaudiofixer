@@ -4,16 +4,36 @@
 /// sizing, hover hit-testing, and drag-and-drop targeting.
 
 ///|
-pub let popover_width : Double = 360.0
+pub let popover_width : Double = 400.0
 
 ///|
+/// Left edge of the per-row volume track (slider groove).
 pub let track_x0 : Double = 16.0
 
 ///|
-pub let track_x1 : Double = 190.0
+/// Right edge of the volume track; a full slider fill ends here, clear of the
+/// status marker.
+pub let track_x1 : Double = 176.0
 
 ///|
-pub let track_width : Double = 174.0
+pub let track_width : Double = track_x1 - track_x0
+
+///|
+/// Diameter of the slider's drag handle, centered on the fill end. At full
+/// volume its right edge (track_x1 + 6) stays clear of the status marker.
+pub let slider_knob_d : Double = 12.0
+
+///|
+/// Center x of the status marker (live dot / next ring / ⊘).
+pub let marker_x : Double = 192.0
+
+///|
+/// Pointer slop around the track that still grabs the slider; stops short of
+/// the status marker so marker clicks keep their hold/reorder behaviour.
+pub let slider_hit_x0 : Double = track_x0 - 8.0
+
+///|
+pub let slider_hit_x1 : Double = track_x1 + slider_knob_d * 0.5 + 1.0
 
 ///|
 pub let name_x : Double = 206.0
@@ -50,7 +70,6 @@ pub(all) struct SectionLayout {
 pub(all) struct CardLayout {
   input : SectionLayout
   output : SectionLayout
-  axis_y : Double
   foot_y : Double
   height : Double
 }
@@ -234,8 +253,7 @@ fn build_section_layout(
 }
 
 ///|
-/// Compute vertical coordinates for both sections, the shared time axis, and
-/// the footer status line (exact port of `lay2` in `events.html`).
+/// Compute vertical coordinates for both sections and the footer status line.
 pub fn compute_layout(
   world : @core.World,
   drag : DragPreview?,
@@ -243,11 +261,10 @@ pub fn compute_layout(
 ) -> CardLayout {
   let (input, y1) = build_section_layout(world, Input, drag, committed, top_pad)
   let (output, y2) = build_section_layout(world, Output, drag, committed, y1)
-  // Match events.html: axis text baseline at y2 + 6, footer baseline at y2 + 32, H = y2 + 44.
-  let axis_y = y2 - 4.0
-  let foot_y = y2 + 19.0
-  let height = (y2 + 44.0).max(160.0).min(680.0)
-  { input, output, axis_y, foot_y, height, }
+  // Footer sits where the section gap ends; 10pt bottom padding below it.
+  let foot_y = y2 - 4.0
+  let height = (foot_y + 26.0).max(140.0).min(680.0)
+  { input, output, foot_y, height, }
 }
 
 ///|
@@ -314,4 +331,34 @@ pub fn drag_target_at_y(
   )
   let raw_idx = ((y_from_top - sec.start_y) / ranked_row_h).floor().to_int()
   (Rank, raw_idx.max(0).min(max_idx))
+}
+
+///|
+/// Volume shown by `uid`'s slider in `ch`: only connected, non-blocked devices
+/// with an adjustable volume have one.
+pub fn slider_volume(
+  world : @core.World,
+  ch : @core.Channel,
+  uid : String,
+) -> Double? {
+  let st = world.channel(ch)
+  if st.is_uid_blocked(uid) {
+    return None
+  }
+  match st.connected_by_uid(uid) {
+    Some(d) => d.volume
+    None => None
+  }
+}
+
+///|
+/// Whether pointer `x` falls in the slider's grab range.
+pub fn in_slider_x(x : Double) -> Bool {
+  x >= slider_hit_x0 && x <= slider_hit_x1
+}
+
+///|
+/// Volume for a pointer at `x`, clamped to 0–1 across the track.
+pub fn volume_at_x(x : Double) -> Double {
+  ((x - track_x0) / track_width).max(0.0).min(1.0)
 }

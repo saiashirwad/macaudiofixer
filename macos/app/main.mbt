@@ -29,6 +29,7 @@ fn main {
               ctrl.sync_hardware(@core.Input, is_device_list_change=false)
             DefaultOutputChanged =>
               ctrl.sync_hardware(@core.Output, is_device_list_change=false)
+            VolumeChanged(ch, id) => ctrl.refresh_volume(ch, id)
             TrayClick => ctrl.toggle_popover()
             TrayOptionClick | TrayPause =>
               ctrl.send(@core.TogglePaused(now_ms=0L))
