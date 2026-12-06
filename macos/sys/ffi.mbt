@@ -220,9 +220,9 @@ fn show_tray_context_menu(tray : @AppKit.SystemTrayItem) -> Unit {
   let subs : Array[@Objc2Runtime.Subscription] = []
   let pause_item = @AppKit.NSMenuItem::alloc().init_with_title(
     if tray_mode.val == 2 {
-      "Resume Auto-Priority"
+      "Resume"
     } else {
-      "Pause Auto-Priority"
+      "Pause"
     },
     action=None,
     key_equivalent="",
@@ -350,6 +350,22 @@ pub fn login_is_enabled() -> Bool {
 }
 
 ///|
+fn xml_escape(s : String) -> String {
+  let buf = StringBuilder()
+  for ch in s {
+    match ch {
+      '&' => buf.write_string("&amp;")
+      '<' => buf.write_string("&lt;")
+      '>' => buf.write_string("&gt;")
+      '"' => buf.write_string("&quot;")
+      '\'' => buf.write_string("&apos;")
+      _ => buf.write_char(ch)
+    }
+  }
+  buf.to_string()
+}
+
+///|
 pub fn login_set_enabled(on : Bool) -> Bool {
   let path = launch_agent_path()
   let fm = @Foundation.NSFileManager::default_manager()
@@ -366,7 +382,7 @@ pub fn login_set_enabled(on : Bool) -> Bool {
   catch {
     _ => ()
   }
-  let exe = launch_executable_path()
+  let exe = xml_escape(launch_executable_path())
   let plist =
     $|<?xml version="1.0" encoding="UTF-8"?>
     $|<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
