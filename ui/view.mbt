@@ -59,7 +59,7 @@ fn drop_to_block_slot(
   top_y : Double,
   active : Bool,
 ) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
-  let w = 339.0
+  let w = popover_width - 21.0
   let h = 20.0
   let dash_hex = if active { accent_red_soft } else { drop_border_idle }
   let text_hex = if active { accent_red } else { ink_muted }
@@ -283,7 +283,7 @@ fn device_row_node(
     let bg = if is_dragging { row_drag_bg } else { row_hover_bg }
     kids.push(
       @UiNative.vstack(
-        width=344.0,
+        width=popover_width - 16.0,
         height=hh - 2.0,
         class="\{abs_pos(8.0, 1.0)} bg-[\{bg}] rounded-[7px]",
         [],
@@ -404,11 +404,15 @@ fn device_row_node(
       17.0,
       justify=Start,
       [
+        // NoWrap tail-truncates at the column edge on AppKit; the char cap
+        // is only a backstop for hosts that ignore it.
         ink_text(
-          truncate_label(entry.name, 22),
+          truncate_label(entry.name, 32),
           12.5,
           name_ink,
           weight=if is_live { Medium } else { Regular },
+          wrap=NoWrap,
+          max_width=popover_width - name_x - 16.0,
           testid="row-name-\{ch.key()}-\{entry.uid}",
         ),
       ],

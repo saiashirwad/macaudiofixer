@@ -7,6 +7,11 @@
 let cluster_merge_ms : Int64 = 90_000L // 1.5 min
 
 ///|
+/// Takeover ticks stay this far left of the NOW edge so they never sit on
+/// the live dot, next ring, or blocked glyph.
+let attempt_now_clearance_pt : Double = 12.0
+
+///|
 let max_recent_clusters : Int32 = 6
 
 ///|
@@ -519,9 +524,18 @@ pub fn timeline_layout(
     }
   }
 
-  let x_of = fn(t_ms : Int64) -> Double {
+  let x_of = fn(t_ms0 : Int64) -> Double {
     if knots.length() < 2 {
       return width
+    }
+    // Events inside one burst share a single moment on the axis; otherwise
+    // seconds-long flapping renders as slivers and dots.
+    let mut t_ms = t_ms0
+    for c in cl {
+      if t_ms > c.t_ms && t_ms <= c.end_ms {
+        t_ms = c.t_ms
+        break
+      }
     }
     if t_ms <= knots[0] {
       return 0.0
@@ -597,7 +611,7 @@ pub fn timeline_layout(
         channel: ev.channel,
         device_uid: ev.device_uid,
         device_name: ev.device_name,
-        x: x_of(ev.time_ms),
+        x: x_of(ev.time_ms).min(width - attempt_now_clearance_pt),
         time_ms: ev.time_ms,
         end_ms: ev.time_ms,
         count: 1,

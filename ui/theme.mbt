@@ -90,6 +90,8 @@ fn ink_text(
   ink : String,
   weight~ : @UiNative.FontWeight = Regular,
   align~ : @UiNative.Align = Start,
+  wrap? : @UiNative.WrapMode,
+  max_width? : Double,
   testid? : String,
 ) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
   @UiNative.label(
@@ -97,6 +99,8 @@ fn ink_text(
     font_size=size,
     weight~,
     align~,
+    wrap?,
+    max_width?,
     class="text-[\{ink}]",
     testid?,
   )

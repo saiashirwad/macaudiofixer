@@ -574,3 +574,49 @@ test "footer surfaces forget and undo shortcuts" {
     "Kept AirPods Pro from taking the mic at 9:34",
   )
 }
+
+///|
+test "timeline_layout: seconds-long flapping collapses to one moment, ticks clear NOW" {
+  let ev = fn(t, kind, uid, live) {
+    mk_event(
+      t,
+      Input,
+      kind,
+      uid,
+      uid,
+      live,
+      None,
+      ["mbmic", "iphone", "rockerz"],
+      Some("rockerz"),
+      None,
+      ["rockerz", "spk"],
+    )
+  }
+  // Burst at 11:00, next switch 3 min later, popover opened at 11:03:40.
+  let now = at_utc(1, 11, 3, sec=40)
+  let events = [
+    ev(at_utc(1, 11, 0), Switched, "mbmic", Some("mbmic")),
+    ev(at_utc(1, 11, 0, sec=10), Switched, "iphone", Some("iphone")),
+    ev(at_utc(1, 11, 0, sec=20), Switched, "mbmic", Some("mbmic")),
+    ev(at_utc(1, 11, 0, sec=30), Switched, "iphone", Some("iphone")),
+    ev(at_utc(1, 11, 0, sec=40), Switched, "mbmic", Some("mbmic")),
+    ev(at_utc(1, 11, 3), Switched, "mbmic", Some("mbmic")),
+    // A takeover attempt 10 s before now, inside the last burst.
+    ev(now - 10_000L, TakeoverBlocked, "rockerz", Some("mbmic")),
+  ]
+  let tl = @ui.timeline_layout(events, now, @ui.track_width)
+  for s in tl.segments_for(Input, "iphone") {
+    assert_true(
+      s.kind == @ui.SegmentKind::Connected,
+      msg="iphone flap drew a live sliver",
+    )
+  }
+  for s in tl.segments {
+    if s.kind != @ui.SegmentKind::Connected {
+      assert_true(s.x1 - s.x0 >= 3.0, msg="live/hold segment narrower than 3pt")
+    }
+  }
+  let a = tl.attempts_for(Input, "rockerz")
+  assert_eq(a.length(), 1)
+  assert_true(a[0].x <= @ui.track_width - 12.0)
+}

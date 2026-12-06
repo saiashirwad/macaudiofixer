@@ -4,7 +4,7 @@
 /// sizing, hover hit-testing, and drag-and-drop targeting.
 
 ///|
-pub let popover_width : Double = 360.0
+pub let popover_width : Double = 400.0
 
 ///|
 pub let track_x0 : Double = 16.0
