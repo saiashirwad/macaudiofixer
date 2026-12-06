@@ -27,8 +27,7 @@ static int32_t s_login_enabled = 0;
     if (isRight) {
       NSMenu *menu = [[NSMenu alloc] initWithTitle:@"MacAudioFixer"];
       NSMenuItem *pauseItem = [[NSMenuItem alloc]
-          initWithTitle:(s_mode == 2 ? @"Resume Auto-Priority"
-                                     : @"Pause Auto-Priority")
+          initWithTitle:(s_mode == 2 ? @"Resume" : @"Pause")
                  action:@selector(onMenuPause:)
           keyEquivalent:@""];
       [pauseItem setTarget:self];

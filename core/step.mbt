@@ -31,16 +31,6 @@ fn find_uid_index(xs : Array[RankedEntry], uid : String) -> Int32? {
 }
 
 ///|
-fn entry_name(xs : Array[RankedEntry], uid : String) -> String {
-  for x in xs {
-    if x.uid == uid {
-      return x.name
-    }
-  }
-  uid
-}
-
-///|
 fn same_connected_uids(
   a : Array[ConnectedDevice],
   b : Array[ConnectedDevice],
@@ -202,10 +192,7 @@ fn move_entry(
       let effects : Array[Effect] = [PersistConfig]
       let next_st = { ..st, hold_uid: None, }
       let w = enforce_channel_now(
-        {
-          ..world.with_channel(ch, next_st),
-          status_notice: "Returned to #1 \{entry_name(st.ranked, uid)}",
-        },
+        { ..world.with_channel(ch, next_st), status_notice: "", },
         ch,
         effects,
       )
@@ -222,15 +209,10 @@ fn move_entry(
   // new priority takes effect immediately and predictably.
   let next_hold : String? = None
   let undo = Some(make_undo("Moved \{item.name}", ch, st, now_ms))
-  let notice = if clamped == 0 {
-    "Set \{item.name} as #1 \{ch.short_label()}"
-  } else {
-    "Moved \{item.name} to #\{clamped + 1}"
-  }
   let next_st = { ..st, ranked: next_ranked, hold_uid: next_hold, }
   let effects : Array[Effect] = [PersistConfig]
   let w = enforce_channel_now(
-    { ..world.with_channel(ch, next_st), status_notice: notice, undo, },
+    { ..world.with_channel(ch, next_st), status_notice: "", undo, },
     ch,
     effects,
   )
@@ -281,7 +263,7 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
       if next_hold is Some(h) && next_st.connected_by_uid(h) is None {
         next_hold = None
         next_st = { ..next_st, hold_uid: None, }
-        notice = "Held \{channel.short_label()} disconnected · back to Auto"
+        notice = "Held \{channel.short_label().to_lower()} disconnected"
       }
 
       if world.paused {
@@ -324,7 +306,7 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
             if default_id != target.id {
               effects.push(SetSystemDefault(channel~, device_id=target.id))
               next_st = { ..next_st, current_default_id: target.id, }
-              notice = "Kept \{target.name} · blocked \{hijacker}"
+              notice = "Blocked hijack: \{hijacker}"
             }
             return (
               { ..world.with_channel(channel, next_st), status_notice: notice, },
@@ -343,7 +325,7 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
               effects.push(SetSystemDefault(channel~, device_id=target.id))
               next_st = { ..next_st, current_default_id: target.id, }
               if current_dev_opt is Some(cur) && cur.uid != target.uid {
-                notice = "Kept \{target.name} over \{cur.name}"
+                notice = "Kept #1 over \{cur.name}"
               }
             }
             return (
@@ -359,11 +341,11 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
             if cur.uid == best.uid {
               if next_st.hold_uid is Some(_) {
                 next_st = { ..next_st, hold_uid: None, }
-                notice = "Returned to #1 \{best.name}"
+                notice = ""
               }
             } else {
               next_st = { ..next_st, hold_uid: Some(cur.uid), }
-              notice = "Holding \{cur.name} (switched externally)"
+              notice = "Switched outside app"
             }
           }
           (
@@ -416,11 +398,7 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
       }
       let effects : Array[Effect] = [PersistConfig]
       let w = enforce_channel_now(
-        {
-          ..world.with_channel(channel, next_st),
-          status_notice: "Blocked \{item.name}",
-          undo,
-        },
+        { ..world.with_channel(channel, next_st), status_notice: "", undo, },
         channel,
         effects,
       )
@@ -444,7 +422,7 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
         {
           ..world.with_channel(channel, next_st),
           blocked_expanded: !next_blocked.is_empty() && world.blocked_expanded,
-          status_notice: "Unblocked \{item.name}",
+          status_notice: "",
           undo,
         },
         channel,
@@ -472,7 +450,7 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
       let w = {
         ..world.with_channel(channel, next_st),
         blocked_expanded: !next_blocked.is_empty() && world.blocked_expanded,
-        status_notice: "Forgot \{name}",
+        status_notice: "",
         undo,
       }
       (w, [PersistConfig])
@@ -487,21 +465,13 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
         None => false
       }
       let next_hold : String? = if is_best { None } else { Some(uid) }
-      let notice = if is_best {
-        "Using #1 \{dev.name}"
-      } else {
-        "Holding \{dev.name} until disconnect"
-      }
       let effects : Array[Effect] = []
       let mut next_st = { ..st, hold_uid: next_hold, }
       if st.current_default_id != dev.id {
         effects.push(SetSystemDefault(channel~, device_id=dev.id))
         next_st = { ..next_st, current_default_id: dev.id, }
       }
-      (
-        { ..world.with_channel(channel, next_st), status_notice: notice, },
-        effects,
-      )
+      ({ ..world.with_channel(channel, next_st), status_notice: "", }, effects)
     }
     ClearHold(channel~) => {
       let st = world.channel(channel)
@@ -509,10 +479,7 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
       let next_st = { ..st, hold_uid: None, }
       let effects : Array[Effect] = []
       let w = enforce_channel_now(
-        {
-          ..world.with_channel(channel, next_st),
-          status_notice: "Returned \{channel.label()} to Auto",
-        },
+        { ..world.with_channel(channel, next_st), status_notice: "", },
         channel,
         effects,
       )
@@ -529,15 +496,7 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
     TogglePaused => {
       let next_paused = !world.paused
       let effects : Array[Effect] = [PersistConfig]
-      let mut w : World = {
-        ..world,
-        paused: next_paused,
-        status_notice: if next_paused {
-          "Auto-priority paused"
-        } else {
-          "Auto-priority resumed"
-        },
-      }
+      let mut w : World = { ..world, paused: next_paused, status_notice: "", }
       if !next_paused {
         w = enforce_channel_now(w, Input, effects)
         w = enforce_channel_now(w, Output, effects)
@@ -548,18 +507,7 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
       if on == world.launch_at_login {
         (world, [])
       } else {
-        (
-          {
-            ..world,
-            launch_at_login: on,
-            status_notice: if on {
-              "Launch at login enabled"
-            } else {
-              "Launch at login disabled"
-            },
-          },
-          [ApplyLaunchAtLogin(on)],
-        )
+        ({ ..world, launch_at_login: on, }, [ApplyLaunchAtLogin(on)])
       }
     SyncLaunchAtLogin(on) => ({ ..world, launch_at_login: on, }, [])
     SetPopoverOpen(open) =>
@@ -594,7 +542,7 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
         {
           ..world.with_channel(u.channel, final_st),
           undo: None,
-          status_notice: "Undid: \{u.label}",
+          status_notice: "",
         },
         u.channel,
         effects,

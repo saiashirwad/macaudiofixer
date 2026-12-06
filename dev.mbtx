@@ -35,14 +35,18 @@ async fn sh(
   extra_env? : Map[String, String],
   cwd? : StringView,
 ) -> Unit {
-  let _ = @process.run(
+  let res = @process.run(
     prog,
     args,
     extra_env?,
     cwd?,
     stdout=Inherit,
     stderr=Inherit,
+    accepted_exit_code=fn(_) { true },
   )
+  if res.exit_code != 0 {
+    fail("\{prog} exited with code \{res.exit_code}")
+  }
 }
 
 ///|

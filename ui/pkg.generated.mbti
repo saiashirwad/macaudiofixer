@@ -48,6 +48,10 @@ pub fn popover_view(PopoverModel) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv]
 
 pub let popover_width : Double
 
+pub let readout_gap : Double
+
+pub let readout_height : Double
+
 pub let row_actions_zone_width : Double
 
 pub let row_height : Double
@@ -60,9 +64,9 @@ pub let section_header_gap : Double
 
 pub let section_header_height : Double
 
-pub let switcher_gap : Double
+pub let selector_gap : Double
 
-pub let switcher_height : Double
+pub let selector_height : Double
 
 pub fn update_model(PopoverModel, PopoverMsg) -> (PopoverModel, Array[Out])
 

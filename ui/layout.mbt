@@ -15,10 +15,18 @@ pub let outer_pad_bottom : Double = 10.0
 pub let outer_pad_x : Double = 12.0
 
 ///|
-pub let switcher_height : Double = 46.0
+/// Recessed VFD glass readout at the top of the faceplate.
+pub let readout_height : Double = 60.0
 
 ///|
-pub let switcher_gap : Double = 10.0
+pub let readout_gap : Double = 8.0
+
+///|
+/// INPUT / OUTPUT hardware channel keys.
+pub let selector_height : Double = 30.0
+
+///|
+pub let selector_gap : Double = 10.0
 
 ///|
 pub let banner_height : Double = 34.0
@@ -64,16 +72,18 @@ pub let row_actions_zone_width : Double = 114.0
 ///|
 pub fn has_status_banner(world : @core.World) -> Bool {
   let st = world.active_state()
-  world.paused ||
-  st.is_all_connected_blocked() ||
-  st.hold_device_name() is Some(_)
+  st.is_all_connected_blocked() || st.hold_device_name() is Some(_)
 }
 
 ///|
 /// Y coordinate (measured from the top of the popover) where the first drop slot
 /// of the Priority Ladder begins.
 pub fn ladder_top_y(world : @core.World) -> Double {
-  let mut y = outer_pad_top + switcher_height + switcher_gap
+  let mut y = outer_pad_top +
+    readout_height +
+    readout_gap +
+    selector_height +
+    selector_gap
   if has_status_banner(world) {
     y += banner_height + banner_gap
   }

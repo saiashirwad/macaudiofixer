@@ -104,3 +104,63 @@ test "popover_app renders channel tabs, ranked rows, blocked tray, and exact row
     @ui.CoreEvent(MoveToTop(channel=Input, uid="mac-mic", now_ms=0L)),
   )
 }
+
+///|
+test "re-entrant SyncWorld inside emit switches Input <-> Output cleanly" {
+  let world_ref : Ref[@core.World] = { val: sample_world(), }
+  let root_ref : Ref[
+    @UiNativeReconciler.MountedNativeRoot[
+      Int32,
+      @ui.PopoverModel,
+      @ui.PopoverMsg,
+    ]?,
+  ] = { val: None, }
+  let host = @UiNativeTesting.MockNativeHost::new()
+  host.set_viewport(@ui.popover_width, @ui.popover_height(world_ref.val))
+  let root = @UiNativeReconciler.mount_root(
+    host.host_ops(),
+    @ui.popover_app(emit=fn(o) {
+      match o {
+        @ui.CoreEvent(ev) => {
+          let (next_w, _) = @core.step(world_ref.val, ev)
+          world_ref.val = next_w
+          if root_ref.val is Some(r) {
+            r.send(@ui.PopoverMsg::SyncWorld(next_w))
+            r.flush()
+          }
+        }
+        @ui.QuitApp => ()
+      }
+    }),
+    (),
+  )
+  root_ref.val = Some(root)
+  root.send(@ui.PopoverMsg::SyncWorld(world_ref.val))
+  root.flush()
+
+  // Both channel buttons must have full hit-box dimensions.
+  let tab_in = host.node_by_testid("channel-tab-input").unwrap()
+  let tab_out = host.node_by_testid("channel-tab-output").unwrap()
+  let fin = host.frame_of(tab_in).unwrap()
+  let fout = host.frame_of(tab_out).unwrap()
+  assert_true(fin.w > 150.0 && fin.h >= 28.0)
+  assert_true(fout.w > 150.0 && fout.h >= 28.0)
+
+  // Clicking Output must update model + rendered tree (not get overwritten by stale ctx.set).
+  host.click(tab_out)
+  root.flush()
+  assert_eq(root.model().world.active_channel, @core.Channel::Output)
+  assert_eq(
+    host.text_of(host.node_by_testid("row-name-0").unwrap()),
+    "Studio Display",
+  )
+
+  // Clicking Input switches back cleanly.
+  host.click(host.node_by_testid("channel-tab-input").unwrap())
+  root.flush()
+  assert_eq(root.model().world.active_channel, @core.Channel::Input)
+  assert_eq(
+    host.text_of(host.node_by_testid("row-name-0").unwrap()),
+    "Shure MV7",
+  )
+}

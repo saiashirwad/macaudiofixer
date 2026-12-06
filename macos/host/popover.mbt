@@ -1,5 +1,5 @@
 ///|
-/// Anchored Graphite floating popover (`NSPanel`) hosting `@ui.popover_app`,
+/// Anchored studio-faceplate floating popover (`NSPanel`) hosting `@ui.popover_app`,
 /// with native mouse drag-and-drop reordering, hover tracking, outside-click
 /// dismissal, and keyboard navigation.
 
@@ -27,12 +27,17 @@ fn point_in_rect(
 }
 
 ///|
+/// Corner radius shared by the faceplate backdrop and its content clip.
+let faceplate_radius : Double = 13.0
+
+///|
+/// Machined dark-titanium faceplate with a crisp hairline frame.
 fn make_popover_backdrop(width : Double, height : Double) -> @AppKit.NSView {
   let cv = @AppKit.NSView::with_frame(
     @CoreFoundation.CGRect::new(0.0, 0.0, width, height),
   )
-  cv.set_corner_radius(14.0, masks_to_bounds=false)
-  cv.set_background_rgba(28.0 / 255.0, 28.0 / 255.0, 30.0 / 255.0, 0.96)
+  cv.set_corner_radius(faceplate_radius, masks_to_bounds=false)
+  cv.set_background_rgba(27.0 / 255.0, 30.0 / 255.0, 34.0 / 255.0, 1.0)
   if cv.layer() is Some(layer) {
     layer.set_corner_curve(
       @QuartzCore.k_ca_corner_curve_continuous().unwrap_or("continuous"),
@@ -44,7 +49,7 @@ fn make_popover_backdrop(width : Double, height : Double) -> @AppKit.NSView {
           1.0,
           green=1.0,
           blue=1.0,
-          alpha=0.11,
+          alpha=0.13,
         ).cg_color(),
       ),
     )
@@ -125,7 +130,7 @@ fn create_popover_panel(
   content.set_wants_layer(true)
   let backdrop = make_popover_backdrop(width, height)
   let clip = @AppKit.NSView::with_frame(rect)
-  clip.set_corner_radius(14.0)
+  clip.set_corner_radius(faceplate_radius)
   if clip.layer() is Some(layer) {
     layer.set_corner_curve(
       @QuartzCore.k_ca_corner_curve_continuous().unwrap_or("continuous"),
@@ -229,6 +234,7 @@ pub fn Popover::new(
   let visible : Ref[Bool] = { val: false, }
   let selected_index : Ref[Int32] = { val: 0, }
   let drag_state : Ref[DragState?] = { val: None, }
+  let last_hover : Ref[String?] = { val: None, }
 
   let base = surface.host_ops()
   let root_ops = @UiNativeReconciler.HostOps::make(
@@ -418,8 +424,11 @@ pub fn Popover::new(
               Some(st.ranked[idx].uid)
             _ => None
           }
-          root.send(@ui.SetHover(hov))
-          root.flush()
+          if hov != last_hover.val {
+            last_hover.val = hov
+            root.send(@ui.SetHover(hov))
+            root.flush()
+          }
         }
         return Some(ev)
       }

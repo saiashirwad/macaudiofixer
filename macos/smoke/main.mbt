@@ -192,7 +192,7 @@ fn demo_world_base() -> @core.World {
     launch_at_login: true,
     popover_open: true,
     undo: None,
-    status_notice: "Kept Shure MV7 · blocked AirPods",
+    status_notice: "Blocked hijack: AirPods Pro",
   }
 }
 
@@ -255,7 +255,18 @@ fn run_ui_smoke(app : @AppKit.NSApplication, args : Array[String]) -> Unit {
       w_out,
       HoldDevice(channel=Output, uid="studio"),
     )
-    pop.render(w_hold)
+    let w_undo : @core.World = {
+      ..w_hold,
+      undo: Some({
+        label: "Forgot FIFINE K690 Microphone",
+        channel: Input,
+        prev_ranked: w_hold.input.ranked,
+        prev_blocked: w_hold.input.blocked,
+        prev_hold: None,
+        expires_at_ms: 999999999L,
+      }),
+    }
+    pop.render(w_undo)
     if !cs.capture_window_png("\{shot_dir}/popover-output-hold.png") {
       @sys.eprintln("UI smoke failed: capture popover-output-hold.png")
       @sys.exit_process(1)

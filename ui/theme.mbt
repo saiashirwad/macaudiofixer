@@ -1,29 +1,44 @@
 ///|
-/// Graphite visual tokens and pure text helpers for MacAudioFixer's popover.
+/// Studio-deck visual tokens (titanium faceplate, VFD glass, ice-cyan
+/// phosphor, warm amber annunciators) and pure text helpers for the popover.
 
 ///|
-let ink_primary : String = "#F2F2F0"
+let ink_primary : String = "#ECEFF2"
 
 ///|
-let ink_secondary : String = "#BEBEBA"
+let ink_secondary : String = "#B9C0C7"
 
 ///|
-let ink_tertiary : String = "#8E8E8A"
+let ink_tertiary : String = "#858D95"
 
 ///|
-let ink_muted : String = "#6E6E73"
+let ink_muted : String = "#5C636B"
 
 ///|
-let accent_green : String = "#30D158"
+/// VFD phosphor: active device, live LEDs, drop indicator.
+let phosphor : String = "#5CE8F5"
 
 ///|
-let accent_amber : String = "#FF9F0A"
+/// Dimmed phosphor for secondary readout text.
+let phosphor_dim : String = "#4E8F97"
 
 ///|
-let accent_blue : String = "#0A84FF"
+/// Warm amber: holds, pauses, blocked counts.
+let accent_amber : String = "#F5A623"
 
 ///|
-let hairline_class : String = "bg-[#FFFFFF14]"
+let led_off : String = "#363B42"
+
+///|
+let hairline_class : String = "bg-[#FFFFFF0F]"
+
+///|
+/// 1px top highlight that makes a raised plate read as machined metal.
+let bevel_highlight : String = "#FFFFFF12"
+
+///|
+/// 1px top shadow that makes a pressed/recessed surface read as sunken.
+let bevel_shadow : String = "#00000059"
 
 ///|
 fn truncate_label(s : String, max_chars : Int32) -> String {
@@ -119,4 +134,18 @@ fn status_dot(
 ///|
 fn hairline() -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
   @UiNative.vstack(height=1.0, class=hairline_class, [])
+}
+
+///|
+/// A 1px horizontal edge inset from rounded corners, used as the top bevel of
+/// raised keys/rows (highlight) or recessed wells (shadow).
+fn bevel_edge(
+  hex : String,
+  inset~ : Double = 6.0,
+) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
+  @UiNative.hstack(
+    height=1.0,
+    padding=@UiNative.Insets::make(left=inset, right=inset),
+    [@UiNative.vstack(height=1.0, grow=true, class="bg-[\{hex}]", [])],
+  )
 }
