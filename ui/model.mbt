@@ -6,6 +6,7 @@
 #derive(Eq, Debug)
 pub(all) enum Out {
   CoreEvent(@core.Event)
+  FlushVolume
   QuitApp
 }
 
@@ -159,7 +160,7 @@ pub fn update_model(
       }
       let vol = v.max(0.0).min(1.0)
       match slider_volume(m.world, ch, uid) {
-        Some(cur) if cur != vol =>
+        Some(cur) if (cur - vol).abs() > 0.002 =>
           (
             next,
             [CoreEvent(UserSetVolume(channel=ch, uid~, volume=vol))],
@@ -172,7 +173,7 @@ pub fn update_model(
       if m.volume_drag is None {
         (m, [], false)
       } else {
-        ({ ..m, volume_drag: None, }, [], false)
+        ({ ..m, volume_drag: None, }, [FlushVolume], false)
       }
     DragMove(preview) => {
       let slot_changed = match m.drag {
@@ -181,7 +182,9 @@ pub fn update_model(
           prev.uid != preview.uid ||
           prev.target_zone != preview.target_zone ||
           prev.target_index != preview.target_index
-        None => true
+        None =>
+          preview.target_zone != preview.from_zone ||
+          preview.target_index != preview.from_index
       }
       ({ ..m, drag: Some(preview), }, [], slot_changed)
     }
@@ -221,13 +224,18 @@ pub fn update_model(
               )
             (Block, Block) => ()
           }
+          // Smoothly glide the dropped row from its release Y into its final slot.
           ({ ..m, drag: None, }, outs, true)
         }
       }
     DragCancel =>
       match m.drag {
         None => (m, [], false)
-        Some(_) => ({ ..m, drag: None, }, [], true)
+        Some(d) => {
+          let moved = d.target_zone != d.from_zone ||
+            d.target_index != d.from_index
+          ({ ..m, drag: None, }, [], moved)
+        }
       }
   }
 }

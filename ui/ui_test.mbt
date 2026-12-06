@@ -116,17 +116,39 @@ test "popover_app renders both Input and Output stacked, hover footText, click a
   assert_true(host.node_by_testid("marker-live-input-shure") is Some(_))
   assert_true(host.node_by_testid("marker-next-input-mbmic") is Some(_))
   assert_true(host.node_by_testid("marker-blocked-input-podsmic") is Some(_))
-  // Sliders: connected devices with volume get a fill; blocked rows and
+  // Sliders: connected devices with volume get a native slider; blocked rows and
   // devices without adjustable volume don't.
-  assert_true(host.node_by_testid("slider-fill-input-shure") is Some(_))
-  assert_true(host.node_by_testid("slider-fill-output-pods") is Some(_))
-  assert_true(host.node_by_testid("slider-fill-input-podsmic") is None)
-  assert_true(host.node_by_testid("slider-fill-output-studio") is None)
-  let fill = host
-    .frame_of(host.node_by_testid("slider-fill-input-shure").unwrap())
+  assert_true(host.node_by_testid("slider-input-shure") is Some(_))
+  assert_true(host.node_by_testid("slider-output-pods") is Some(_))
+  assert_true(host.node_by_testid("slider-input-podsmic") is None)
+  assert_true(host.node_by_testid("slider-output-studio") is None)
+  let sl_frame = host
+    .frame_of(host.node_by_testid("slider-input-shure").unwrap())
     .unwrap()
-  assert_true((fill.w - 0.7 * @ui.track_width).abs() < 0.5)
-  assert_true(fill.x + fill.w < @ui.marker_x - 5.0)
+  assert_true((sl_frame.w - @ui.track_width).abs() < 0.5)
+  assert_true(sl_frame.x >= @ui.track_x0 - 0.5 && sl_frame.x > @ui.name_x)
+
+  // Hovering rows with Fixed / Blocked tags causes zero layout shift.
+  let fixed_before = host
+    .frame_of(host.node_by_testid("tag-fixed-output-studio").unwrap())
+    .unwrap()
+  let blocked_before = host
+    .frame_of(host.node_by_testid("tag-blocked-input-podsmic").unwrap())
+    .unwrap()
+  root.send(@ui.PopoverMsg::SetHover(Some((Output, "studio"))))
+  root.flush()
+  assert_eq(
+    host.frame_of(host.node_by_testid("tag-fixed-output-studio").unwrap()),
+    Some(fixed_before),
+  )
+  root.send(@ui.PopoverMsg::SetHover(Some((Input, "podsmic"))))
+  root.flush()
+  assert_eq(
+    host.frame_of(host.node_by_testid("tag-blocked-input-podsmic").unwrap()),
+    Some(blocked_before),
+  )
+  root.send(@ui.PopoverMsg::SetHover(None))
+  root.flush()
 
   // Default footer text reports latest takeover.
   assert_eq(
@@ -172,8 +194,24 @@ test "popover_app renders both Input and Output stacked, hover footText, click a
     @ui.CoreEvent(HoldDevice(channel=Output, uid="studio", now_ms=0L)),
   )
 
-  // Dragging in Output (which has 0 blocked rows) reveals "Drop to block" slot and commits BlockDevice.
+  // Dragging within Rank in a section with 0 blocked rows causes zero layout shift.
   let out_sec = @ui.compute_layout(w, None, committed=true).output
+  let rank_drag : @ui.DragPreview = {
+    channel: Output,
+    uid: "pods",
+    from_zone: Rank,
+    from_index: 0,
+    pointer_y: out_sec.start_y + @ui.ranked_row_h + 10.0,
+    target_zone: Rank,
+    target_index: 1,
+  }
+  assert_eq(@ui.popover_height(w, drag=Some(rank_drag)), @ui.popover_height(w))
+  assert_true(
+    @ui.compute_layout(w, Some(rank_drag), committed=false).output.drop_slot_y
+    is None,
+  )
+
+  // Dragging in Output (which has 0 blocked rows) past rank_end_y reveals "Drop to block" slot and commits BlockDevice.
   let drag : @ui.DragPreview = {
     channel: Output,
     uid: "studio",
@@ -303,7 +341,10 @@ test "slider hover, drag, and footer volume copy" {
   root.send(@ui.PopoverMsg::VolumeDrag(Output, "studio", 0.5))
   root.send(@ui.PopoverMsg::VolumeDrag(Input, "podsmic", 0.5))
   root.flush()
-  assert_eq(outs.length(), 1)
+  assert_eq(outs, [
+    @ui.CoreEvent(UserSetVolume(channel=Input, uid="shure", volume=0.25)),
+    @ui.FlushVolume,
+  ])
 }
 
 ///|
