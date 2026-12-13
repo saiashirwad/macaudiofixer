@@ -31,6 +31,8 @@ pub(all) struct DragPreview {
 ///|
 #derive(Eq, Debug)
 pub(all) enum PopoverMsg {
+  Navigate(Page)
+  SetTheme(Theme)
   SyncWorld(@core.World, now_ms~ : Int64, tz_offset_min~ : Int32)
   ClickRow(@core.Channel, String)
   ClearHold(@core.Channel)
@@ -50,6 +52,8 @@ pub(all) enum PopoverMsg {
 ///|
 #derive(Eq, Debug)
 pub(all) struct PopoverModel {
+  page : Page
+  theme : Theme
   world : @core.World
   now_ms : Int64
   tz_offset_min : Int32
@@ -68,6 +72,8 @@ pub fn PopoverModel::new(
   tz_offset_min~ : Int32 = 0,
 ) -> PopoverModel {
   {
+    page: Quick(None),
+    theme: Dark,
     world,
     now_ms,
     tz_offset_min,
@@ -109,6 +115,20 @@ pub fn update_model(
   msg : PopoverMsg,
 ) -> (PopoverModel, Array[Out], Bool) {
   match msg {
+    Navigate(page) =>
+      (
+        {
+          ..m,
+          page,
+          hovered: None,
+          hover_track: false,
+          drag: None,
+          volume_drag: None,
+        },
+        [],
+        false,
+      )
+    SetTheme(theme) => ({ ..m, theme, }, [], false)
     SyncWorld(w, now_ms~, tz_offset_min~) => {
       let was_initialized = m.world.input.initialized ||
         m.world.output.initialized
@@ -117,6 +137,9 @@ pub fn update_model(
     }
     ClickRow(ch, uid) => {
       let st = m.world.channel(ch)
+      if st.is_locked(ch, uid) {
+        return (m, [], false)
+      }
       if st.is_uid_blocked(uid) {
         return (
           m,
@@ -175,6 +198,11 @@ pub fn update_model(
         ({ ..m, volume_drag: None, }, [], false)
       }
     DragMove(preview) => {
+      if m.world
+        .channel(preview.channel)
+        .is_locked(preview.channel, preview.uid) {
+        return (m, [], false)
+      }
       let slot_changed = match m.drag {
         Some(prev) =>
           prev.channel != preview.channel ||

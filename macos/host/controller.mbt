@@ -67,10 +67,15 @@ pub fn AppController::send(self : AppController, raw_ev : @core.Event) -> Unit {
   let ev = stamp_now(raw_ev, @sys.now_ms())
   let (next_w, effects) = @core.step(self.world, ev)
   self.world = next_w
+  // Correct the route before any synchronous config or history writes.
+  for eff in effects {
+    if eff is SetSystemDefault(channel~, device_id~) {
+      self.host.set_system_default(channel, device_id)
+    }
+  }
   for eff in effects {
     match eff {
-      SetSystemDefault(channel~, device_id~) =>
-        self.host.set_system_default(channel, device_id)
+      SetSystemDefault(..) => ()
       SetDeviceVolume(channel~, device_id~, volume~) =>
         self.host.set_device_volume(channel, device_id, volume)
       PersistConfig => {
@@ -104,6 +109,13 @@ pub fn AppController::sync_hardware(
 ) -> Unit {
   let devices = @sys.audio_devices(ch)
   let default_id = @sys.audio_default_device(ch)
+  let st = self.world.channel(ch)
+  if !is_device_list_change &&
+    st.initialized &&
+    default_id == st.current_default_id &&
+    devices == st.connected {
+    return
+  }
   @sys.audio_watch_volumes(ch, devices.map(fn(d) { d.id }))
   self.send(
     HardwareSnapshot(

@@ -140,7 +140,7 @@ fn run_integration_smoke() -> Unit {
       is_device_list_change=true,
     ),
   )
-  ctrl.send(@core.BlockDevice(channel=Input, uid="airpods", now_ms=now - 4000L))
+  // Bluetooth input is quarantined on discovery, without a manual block.
   ctrl.send(
     @core.HardwareSnapshot(
       channel=Input,
@@ -175,7 +175,8 @@ fn run_integration_smoke() -> Unit {
   }
   check_real_volumes_read_only()
 
-  guard mock.renders >= 3 &&
+  guard mock.defaults_set == [(@core.Input, 10U)] &&
+    mock.renders >= 3 &&
     mock.quits == 0 &&
     !mock.saved_configs.is_empty() &&
     !mock.saved_histories.is_empty() else {
@@ -601,6 +602,92 @@ fn run_ui_smoke(app : @AppKit.NSApplication, args : Array[String]) -> Unit {
       @sys.exit_process(1)
     }
 
+    for (theme, suffix) in [(@ui.Light, "light"), (@ui.Dark, "dark")] {
+      pop.render_at(w_normal, now_ms=now_normal, tz_offset_min=0, theme~)
+      expect(
+        cs.capture_window_png("\{shot_dir}/popover-\{suffix}.png"),
+        "capture \{suffix}",
+      )
+    }
+
+    // An offline first preference, long device names and both slider endpoints.
+    let mic = {
+      ..w_normal.input.connected[1],
+      name: "MacBook Pro Microphone",
+      volume: Some(0.28),
+    }
+    let phone = {
+      ..mic,
+      uid: "phone",
+      name: "iPhone Microphone",
+      id: 21U,
+      volume: None,
+    }
+    let headset = {
+      ..w_normal.output.connected[0],
+      name: "Rockerz 110",
+      volume: Some(0.06),
+    }
+    let speakers = { ..w_normal.output.connected[2], volume: Some(1.0), }
+    let desk = {
+      ..w_normal,
+      history: [],
+      input: {
+        ..w_normal.input,
+        current_default_id: mic.id,
+        connected: [mic, phone, headset],
+        blocked: [{ uid: headset.uid, name: headset.name, }],
+        ranked: [
+          { uid: "usb", name: "FIFINE K690 Microphone", },
+          { uid: mic.uid, name: mic.name, },
+          { uid: phone.uid, name: phone.name, },
+          { uid: "cam", name: "Brio 100", },
+        ],
+      },
+      output: {
+        ..w_normal.output,
+        connected: [headset, speakers],
+        blocked: [],
+        ranked: [
+          { uid: headset.uid, name: headset.name, },
+          { uid: speakers.uid, name: speakers.name, },
+          { uid: "usb", name: "Pebble V3", },
+          { uid: "display", name: "VG280K", },
+          { uid: "monitor", name: "FIFINE K690 Microphone", },
+        ],
+      },
+    }
+    for (theme, suffix) in [(@ui.Light, "light"), (@ui.Dark, "dark")] {
+      pop.render_at(desk, now_ms=now_normal, tz_offset_min=0, theme~)
+      expect(
+        cs.capture_window_png("\{shot_dir}/desk-\{suffix}.png"),
+        "capture desk \{suffix}",
+      )
+    }
+
+    for
+      (screen, name) in [
+        (@ui.Quick(None), "quick"),
+        (@ui.Quick(Some(Output)), "outputs"),
+        (@ui.Quick(Some(Input)), "inputs"),
+      ] {
+      pop.render_at(
+        desk,
+        now_ms=now_normal,
+        tz_offset_min=0,
+        theme=Light,
+        page=screen,
+      )
+      expect(cs.text_by_testid("current-input") == Some(mic.name), "active mic")
+      expect(
+        cs.frame_by_testid("choice-input-\{headset.uid}") is None,
+        "headset offered as mic",
+      )
+      expect(
+        cs.capture_window_png("\{shot_dir}/\{name}.png"),
+        "capture \{name}",
+      )
+    }
     // 2. Held output (Studio Display held, Back to auto pill in Output header)
     let (w_held, now_held) = demo_world_held_output()
     pop.render_at(w_held, now_ms=now_held, tz_offset_min=0)

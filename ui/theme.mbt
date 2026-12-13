@@ -1,72 +1,66 @@
 ///|
-/// Visual tokens and pure `UiNative` styling helpers for the priority popover.
+#derive(Eq, Debug)
+pub(all) enum Theme {
+  Light
+  Dark
+}
 
 ///|
-let card_bg : String = "#1C1E21"
+priv struct Palette {
+  surface : String
+  primary : String
+  secondary : String
+  muted : String
+  live : String
+  live_bg : String
+  held : String
+  held_bg : String
+  danger : String
+  groove : String
+  idle : String
+  hover : String
+  drag : String
+  rule : String
+}
 
 ///|
-let ink_primary : String = "#ECEFF2"
-
-///|
-let ink_secondary : String = "#B9C0C7"
-
-///|
-let ink_tertiary : String = "#858D95"
-
-///|
-let ink_muted : String = "#5C636B"
-
-///|
-/// Live device slider fill and dot.
-let phosphor : String = "#5CE8F5"
-
-///|
-/// Hollow fallback ring outline.
-let phosphor_ring : String = "#5CE8F5AA"
-
-///|
-/// Held device slider fill and dot, and "Back to auto" pill text.
-let accent_amber : String = "#F5A623"
-
-///|
-/// Amber-tinted "Back to auto" pill fill (no outline).
-let amber_pill_bg : String = "#F5A62324"
-
-///|
-/// Active drop-to-block slot.
-let accent_red : String = "#FF6B5E"
-
-///|
-let accent_red_soft : String = "#FF6B5EAA"
-
-///|
-/// Connected (non-live) hairline (~18% white).
-let track_connected : String = "#FFFFFF2E"
-
-///|
-/// Slider fill for connected devices that aren't live (hue means live/held only).
-let slider_idle : String = "#FFFFFF40"
-
-///|
-/// Blocked row connected hairline (~10% white).
-let track_blocked : String = "#FFFFFF1A"
-
-///|
-let row_hover_bg : String = "#FFFFFF0A"
-
-///|
-let row_drag_bg : String = "#FFFFFF12"
-
-///|
-let drop_border_idle : String = "#FFFFFF22"
-
-///|
-fn truncate_label(s : String, max_chars : Int32) -> String {
-  if s.length() <= max_chars {
-    return s
+fn Theme::palette(self : Theme) -> Palette {
+  match self {
+    Light =>
+      {
+        surface: "#F9F9FA",
+        primary: "#292824",
+        secondary: "#54524D",
+        muted: "#726F68",
+        live: "#007AFF",
+        live_bg: "#007AFF13",
+        held: "#895400",
+        held_bg: "#BD79001A",
+        danger: "#B12823",
+        groove: "#352F2426",
+        idle: "#878279",
+        hover: "#352F2410",
+        drag: "#E6E1D8",
+        rule: "#352F241F",
+      }
+    Dark =>
+      {
+        surface: "#242427",
+        primary: "#F5F2EC",
+        secondary: "#D1CDC5",
+        muted: "#A6A199",
+        live: "#429EFF",
+        live_bg: "#429EFF16",
+        held: "#FFBE60",
+        held_bg: "#FFBE6019",
+        danger: "#FF746A",
+        groove: "#FFF7EA2B",
+        idle: "#918C84",
+        hover: "#FFF7EA10",
+        drag: "#494641",
+        rule: "#FFF7EA20",
+      }
   }
-  let keep = (max_chars - 1).max(1)
-  "\{s.clamped_view(start=0, end=keep).trim()}…"
 }
 
 ///|

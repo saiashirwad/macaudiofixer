@@ -64,7 +64,7 @@ test "bluetooth mic hijack during settle window snaps back to #1" {
     ),
   )
   assert_eq(w2.input.ranked[0].uid, "shure")
-  assert_eq(w2.input.ranked[1].uid, "airpods")
+  assert_eq(w2.input.blocked[0].uid, "airpods")
   assert_eq(w2.input.current_default_id, 10U)
   assert_eq(eff2, [
     PersistConfig,
@@ -90,7 +90,7 @@ test "bluetooth mic hijack during settle window snaps back to #1" {
 }
 
 ///|
-test "quiet external switch after settle window adopts Temporary Hold instead of fighting" {
+test "quiet external output switch after settle window adopts Temporary Hold instead of fighting" {
   let w0 = @core.World::default()
   let devices = [
     dev(10U, "shure", "Shure MV7", transport=Usb),
@@ -99,7 +99,7 @@ test "quiet external switch after settle window adopts Temporary Hold instead of
   let (w1, _) = @core.step(
     w0,
     HardwareSnapshot(
-      channel=Input,
+      channel=Output,
       devices~,
       default_id=10U,
       now_ms=1000L,
@@ -109,7 +109,7 @@ test "quiet external switch after settle window adopts Temporary Hold instead of
   let (w2, eff2) = @core.step(
     w1,
     HardwareSnapshot(
-      channel=Input,
+      channel=Output,
       devices~,
       default_id=20U,
       now_ms=11000L,
@@ -117,20 +117,20 @@ test "quiet external switch after settle window adopts Temporary Hold instead of
     ),
   )
   assert_eq(eff2, [PersistHistory])
-  assert_eq(w2.input.hold_uid, Some("mac-mic"))
-  assert_eq(w2.input.ranked[0].uid, "shure")
+  assert_eq(w2.output.hold_uid, Some("mac-mic"))
+  assert_eq(w2.output.ranked[0].uid, "shure")
 
   let (w3, eff3) = @core.step(
     w2,
     HardwareSnapshot(
-      channel=Input,
+      channel=Output,
       devices=[dev(10U, "shure", "Shure MV7", transport=Usb)],
       default_id=10U,
       now_ms=20000L,
       is_device_list_change=true,
     ),
   )
-  assert_eq(w3.input.hold_uid, None)
+  assert_eq(w3.output.hold_uid, None)
   assert_eq(eff3, [PersistHistory])
 }
 
@@ -139,7 +139,7 @@ test "blocked device is quarantined out of ladder and always rejected even after
   let w0 = @core.World::default()
   let devices = [
     dev(10U, "shure", "Shure MV7", transport=Usb),
-    dev(30U, "airpods", "AirPods Pro", transport=Bluetooth),
+    dev(30U, "camera", "USB Camera", transport=Usb),
   ]
   let (w1, _) = @core.step(
     w0,
@@ -153,11 +153,11 @@ test "blocked device is quarantined out of ladder and always rejected even after
   )
   let (w2, eff2) = @core.step(
     w1,
-    BlockDevice(channel=Input, uid="airpods", now_ms=2000L),
+    BlockDevice(channel=Input, uid="camera", now_ms=2000L),
   )
   assert_eq(w2.input.ranked.length(), 1)
   assert_eq(w2.input.blocked.length(), 1)
-  assert_eq(w2.input.blocked[0].uid, "airpods")
+  assert_eq(w2.input.blocked[0].uid, "camera")
   assert_eq(eff2, [PersistConfig])
 
   let (w3, eff3) = @core.step(
@@ -178,11 +178,11 @@ test "blocked device is quarantined out of ladder and always rejected even after
 
   let (w4, _) = @core.step(
     w3,
-    UnblockDevice(channel=Input, uid="airpods", now_ms=33000L),
+    UnblockDevice(channel=Input, uid="camera", now_ms=33000L),
   )
   assert_eq(w4.input.blocked.length(), 0)
   assert_eq(w4.input.ranked.length(), 2)
-  assert_eq(w4.input.ranked[1].uid, "airpods")
+  assert_eq(w4.input.ranked[1].uid, "camera")
 }
 
 ///|
@@ -288,7 +288,7 @@ test "all connected devices blocked leaves current default untouched" {
     w0,
     HardwareSnapshot(
       channel=Input,
-      devices=[dev(1U, "airpods", "AirPods Pro", transport=Bluetooth)],
+      devices=[dev(1U, "airpods", "USB Camera", transport=Usb)],
       default_id=1U,
       now_ms=100L,
       is_device_list_change=true,
@@ -606,4 +606,108 @@ test "latest_takeover_burst counts same-device attempts within 90s" {
   assert_eq(last.time_ms, now - 20_000L)
   assert_eq(count, 3)
   assert_eq(@core.latest_takeover_burst([], now), None)
+}
+
+///|
+test "Bluetooth input never wins at launch, after settling, on reconnect, or via UI edits" {
+  let headset = dev(30U, "headset", "Rockerz 110", transport=Bluetooth)
+  let usb = dev(10U, "usb", "FIFINE", transport=Usb)
+  let mac = dev(20U, "mac", "MacBook")
+  let snapshot = fn(
+    w : @core.World,
+    ds : Array[@core.ConnectedDevice],
+    id : UInt32,
+    t : Int64,
+  ) {
+    @core.step(
+      w,
+      HardwareSnapshot(
+        channel=Input,
+        devices=ds,
+        default_id=id,
+        now_ms=t,
+        is_device_list_change=false,
+      ),
+    )
+  }
+  let (first, effects) = snapshot(
+    @core.World::default(),
+    [headset, usb, mac],
+    30U,
+    1000L,
+  )
+  assert_eq(first.input.ranked.map(fn(r) { r.uid }), ["usb", "mac"])
+  assert_true(effects.contains(SetSystemDefault(channel=Input, device_id=10U)))
+  let (late, retry) = snapshot(first, [headset, usb, mac], 30U, 60000L)
+  assert_eq(late.input.hold_uid, None)
+  assert_true(retry.contains(SetSystemDefault(channel=Input, device_id=10U)))
+  for
+    ev in [
+      @core.UnblockDevice(channel=Input, uid="headset", now_ms=61000L),
+      UnblockToIndex(channel=Input, uid="headset", index=0, now_ms=61000L),
+      HoldDevice(channel=Input, uid="headset", now_ms=61000L),
+    ] {
+    let (same, eff) = @core.step(late, ev)
+    assert_eq(same, late)
+    assert_eq(eff, [])
+  }
+  let (fallback, _) = snapshot(late, [mac, headset], 30U, 62000L)
+  assert_eq(fallback.input.current_default_id, 20U)
+  let (restored, _) = snapshot(fallback, [headset, mac, usb], 20U, 63000L)
+  assert_eq(restored.input.current_default_id, 10U)
+  let (only, eff) = snapshot(restored, [headset], 30U, 64000L)
+  assert_true(only.input.best_connected() is None)
+  assert_false(eff.contains(SetSystemDefault(channel=Input, device_id=30U)))
+  let (back, _) = snapshot(only, [headset, mac], 30U, 65000L)
+  assert_eq(back.input.current_default_id, 20U)
+  let (out, _) = @core.step(
+    back,
+    HardwareSnapshot(
+      channel=Output,
+      devices=[headset],
+      default_id=30U,
+      now_ms=66000L,
+      is_device_list_change=true,
+    ),
+  )
+  assert_eq(out.output.best_connected(), Some(headset))
+}
+
+///|
+test "reclassified Bluetooth devices lose old ranks and holds even after undo" {
+  let old = dev(30U, "headset", "Headset", transport=Other)
+  let mic = dev(20U, "mac", "MacBook")
+  let (w, _) = @core.step(
+    @core.World::default(),
+    HardwareSnapshot(
+      channel=Input,
+      devices=[mic, old],
+      default_id=20U,
+      now_ms=1L,
+      is_device_list_change=true,
+    ),
+  )
+  let (held, _) = @core.step(
+    w,
+    HoldDevice(channel=Input, uid="headset", now_ms=2L),
+  )
+  let (moved, _) = @core.step(
+    held,
+    MoveToTop(channel=Input, uid="headset", now_ms=3L),
+  )
+  let (fresh, _) = @core.step(
+    moved,
+    HardwareSnapshot(
+      channel=Input,
+      devices=[mic, { ..old, transport: Bluetooth, }],
+      default_id=30U,
+      now_ms=4L,
+      is_device_list_change=false,
+    ),
+  )
+  let (undone, effects) = @core.step(fresh, Undo(now_ms=5L))
+  assert_eq(undone.input.hold_uid, None)
+  assert_true(undone.input.is_uid_blocked("headset"))
+  assert_eq(undone.input.current_default_id, 20U)
+  assert_false(effects.contains(SetSystemDefault(channel=Input, device_id=30U)))
 }

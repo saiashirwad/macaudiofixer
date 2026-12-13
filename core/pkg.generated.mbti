@@ -80,6 +80,7 @@ pub fn ChannelState::connected_by_uid(Self, String) -> ConnectedDevice?
 pub fn ChannelState::empty() -> Self
 pub fn ChannelState::hold_device_name(Self) -> String?
 pub fn ChannelState::is_all_connected_blocked(Self) -> Bool
+pub fn ChannelState::is_locked(Self, Channel, String) -> Bool
 pub fn ChannelState::is_uid_blocked(Self, String) -> Bool
 pub fn ChannelState::rank_index(Self, String) -> Int32?
 

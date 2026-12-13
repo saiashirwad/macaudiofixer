@@ -13,9 +13,14 @@ fn entry_name(st : @core.ChannelState, uid : String) -> String {
 }
 
 ///|
-fn volume_text(name : String, v : Double) -> String {
+fn percentage(v : Double) -> String {
   let pct = (v * 100.0 + 0.5).floor().to_int()
-  "\{name} volume · \{pct}%"
+  "\{pct}%"
+}
+
+///|
+fn volume_text(name : String, v : Double) -> String {
+  "\{name} volume · \{percentage(v)}"
 }
 
 ///|
@@ -26,14 +31,26 @@ pub fn footer_text(m : PopoverModel) -> String {
     slider_volume(m.world, ch, uid) is Some(v) {
     return volume_text(entry_name(m.world.channel(ch), uid), v)
   }
+  if m.drag is Some(d) {
+    return match d.target_zone {
+      Block if d.from_zone == Block => "Drag into the list to unblock"
+      Block =>
+        "Release to block \{entry_name(m.world.channel(d.channel), d.uid)}"
+      Rank =>
+        "Release to set \{d.channel.label()} priority to #\{d.target_index + 1}"
+    }
+  }
   if m.hovered is Some((ch, uid)) {
     let st = m.world.channel(ch)
     let name = entry_name(st, uid)
+    if st.is_locked(ch, uid) {
+      return "Bluetooth mics stay blocked to preserve playback quality"
+    }
     if st.is_uid_blocked(uid) {
       return "Click to unblock \{name}"
     }
     if st.connected_by_uid(uid) is None {
-      return "\{name} is offline · ⌫ to forget · drag to reorder"
+      return "Press ⌫ to forget · Drag to reorder"
     }
     if m.hover_track {
       return match slider_volume(m.world, ch, uid) {
@@ -43,10 +60,10 @@ pub fn footer_text(m : PopoverModel) -> String {
     }
     let live = active_uid_for(st, st.ranked)
     if live == Some(uid) && st.hold_uid == Some(uid) {
-      return "Holding \{name} · click to go back to auto"
+      return "Click to return to automatic switching"
     }
     if live == Some(uid) {
-      return "\{name} is live · drag to reorder, or down to block"
+      return "Drag to reorder · Move below the list to block"
     }
     return "Click to use \{name} now · drag to reorder"
   }
@@ -55,6 +72,12 @@ pub fn footer_text(m : PopoverModel) -> String {
   }
   if m.world.paused {
     return "Paused · right-click menu bar icon to resume"
+  }
+  match (m.world.input.hold_uid, m.world.output.hold_uid) {
+    (Some(_), Some(_)) => return "Input and output held until disconnected"
+    (Some(_), None) => return "Input held until disconnected"
+    (None, Some(_)) => return "Output held until disconnected"
+    _ => ()
   }
   match @core.latest_takeover_burst(m.world.history, m.now_ms) {
     Some((ev, count)) => {
@@ -73,7 +96,7 @@ pub fn footer_text(m : PopoverModel) -> String {
         "Kept \{ev.device_name} from taking the \{target} at \{when}"
       }
     }
-    None => "Everything is on auto"
+    None => "Auto · The first connected device in each list wins"
   }
 }
 
@@ -84,11 +107,12 @@ fn drop_to_block_slot(
   ch : @core.Channel,
   top_y : Double,
   active : Bool,
+  ink : Palette,
 ) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
   let w = popover_width - 21.0
   let h = 20.0
-  let dash_hex = if active { accent_red_soft } else { drop_border_idle }
-  let text_hex = if active { accent_red } else { ink_muted }
+  let dash_hex = if active { ink.danger } else { ink.groove }
+  let text_hex = ink.muted
   let kids : Array[@Ui.ViewNode[PopoverMsg, @Ui.NoEnv]] = []
 
   // Top and bottom dashed edges (3pt dash, 3pt gap, symmetric 3pt corner inset).
@@ -159,19 +183,20 @@ fn section_header_nodes(
   ch : @core.Channel,
   sec : SectionLayout,
   active_uid : String?,
+  ink : Palette,
   out : Array[@Ui.ViewNode[PopoverMsg, @Ui.NoEnv]],
 ) -> Unit {
   let st = world.channel(ch)
   out.push(
     placed_box(
-      name_x,
+      16.0,
       sec.head_y + 7.0,
       100.0,
       16.0,
       justify=Start,
       key="head-\{ch.key()}",
       testid="section-header-\{ch.key()}",
-      [ink_text(ch.label(), 12.0, ink_tertiary, weight=Medium)],
+      [ink_text(ch.label(), 14.0, ink.primary, weight=Semibold)],
     ),
   )
   let is_held = match (st.hold_uid, active_uid) {
@@ -190,8 +215,8 @@ fn section_header_nodes(
           height=19.0,
           align=Center,
           justify=Center,
-          class="bg-[\{amber_pill_bg}] rounded-[9.5px]",
-          [ink_text("Back to auto", 11.0, accent_amber, weight=Medium)],
+          class="bg-[\{ink.held_bg}] rounded-[9.5px]",
+          [ink_text("Back to auto", 11.0, ink.held, weight=Medium)],
         ),
       ],
     )
@@ -201,11 +226,38 @@ fn section_header_nodes(
         height=19.0,
         align=Center,
         justify=Center,
-        class=abs_pos(260.0, sec.head_y + 5.5),
+        class=abs_pos(popover_width - 100.0, sec.head_y + 5.5),
         key="hold-pill-\{ch.key()}",
         [pill],
       ),
     )
+  }
+}
+
+///|
+fn device_symbol(
+  ch : @core.Channel,
+  name : String,
+  device : @core.ConnectedDevice?,
+) -> String {
+  let label = name.to_lower()
+  if label.contains("airpods pro") {
+    return "airpodspro"
+  }
+  if label.contains("airpods") {
+    return "airpods"
+  }
+  if label.contains("iphone") {
+    return "iphone"
+  }
+  if label.contains("macbook") {
+    return "laptopcomputer"
+  }
+  match device {
+    Some(d) if d.transport == Display => "display"
+    Some(d) if d.transport == Bluetooth => "headphones"
+    Some(d) if d.transport == Virtual => "waveform"
+    _ => if ch == Input { "mic.fill" } else { "speaker.wave.2.fill" }
   }
 }
 
@@ -221,6 +273,7 @@ fn device_row_node(
   next_uid : String?,
   card_h : Double,
 ) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
+  let ink = m.theme.palette()
   let st = m.world.channel(ch)
   let is_dragging = match m.drag {
     Some(d) => d.channel == ch && d.uid == entry.uid
@@ -240,7 +293,8 @@ fn device_row_node(
     _ => row_top
   }
 
-  let is_connected = st.connected_by_uid(entry.uid) is Some(_)
+  let device = st.connected_by_uid(entry.uid)
+  let is_connected = device is Some(_)
   let is_live = !visual_blocked && live_uid == Some(entry.uid)
   let is_held = is_live && st.hold_uid == Some(entry.uid)
   let is_next = !visual_blocked && !is_live && next_uid == Some(entry.uid)
@@ -248,8 +302,16 @@ fn device_row_node(
   let kids : Array[@Ui.ViewNode[PopoverMsg, @Ui.NoEnv]] = []
 
   // Row hover / drag highlight plate.
-  if is_dragging || is_hovered {
-    let bg = if is_dragging { row_drag_bg } else { row_hover_bg }
+  if is_dragging || is_hovered || is_live {
+    let bg = if is_dragging {
+      ink.drag
+    } else if is_hovered {
+      ink.hover
+    } else if is_held {
+      ink.held_bg
+    } else {
+      ink.live_bg
+    }
     kids.push(
       @UiNative.vstack(
         width=popover_width - 16.0,
@@ -260,31 +322,27 @@ fn device_row_node(
     )
   }
 
-  // Volume track: groove hairline plus a fill bar up to the device's volume.
-  // Offline rows draw nothing; blocked rows only a dim hairline.
-  if is_connected {
-    let groove = if visual_blocked { track_blocked } else { track_connected }
-    kids.push(
-      @UiNative.vstack(
-        width=track_width,
-        height=1.0,
-        class="\{abs_pos(track_x0, cy - 0.5)} bg-[\{groove}]",
-        [],
-      ),
-    )
-  }
   let volume = if visual_blocked {
     None
   } else {
     slider_volume(m.world, ch, entry.uid)
   }
   if volume is Some(v) {
-    let (bar_h, bar_hex, knob_hex) = if is_held {
-      (6.0, accent_amber, ink_primary)
+    kids.push(
+      @UiNative.vstack(
+        width=track_width,
+        height=4.0,
+        class="\{abs_pos(track_x0, cy - 2.0)} bg-[\{ink.groove}] rounded-[2px]",
+        [],
+      ),
+    )
+    let bar_h = 4.0
+    let (bar_hex, knob_hex) = if is_held {
+      (ink.held, ink.primary)
     } else if is_live {
-      (6.0, phosphor, ink_primary)
+      (ink.live, ink.primary)
     } else {
-      (4.0, slider_idle, ink_tertiary)
+      (ink.idle, ink.muted)
     }
     if v > 0.0 {
       kids.push(
@@ -309,74 +367,138 @@ fn device_row_node(
       ),
     )
   }
-
-  // Status marker right of the track.
-  if visual_blocked {
-    kids.push(
-      placed_box(
-        marker_x - 7.0,
-        cy - 7.0,
-        14.0,
-        14.0,
-        justify=Center,
-        testid="marker-blocked-\{ch.key()}-\{entry.uid}",
-        [ink_text("⊘", 11.0, ink_muted, weight=Regular)],
-      ),
-    )
-  } else if is_live {
-    let dot_hex = if is_held { accent_amber } else { phosphor }
-    kids.push(
-      @UiNative.vstack(
-        width=10.0,
-        height=10.0,
-        class="\{abs_pos(marker_x - 5.0, cy - 5.0)} bg-[\{dot_hex}] rounded-[5px]",
-        testid="marker-live-\{ch.key()}-\{entry.uid}",
-        [],
-      ),
-    )
-  } else if is_next {
-    kids.push(
-      @UiNative.vstack(
-        width=9.0,
-        height=9.0,
-        class="\{abs_pos(marker_x - 4.5, cy - 4.5)} bg-[\{card_bg}] rounded-[4.5px] border-[1.3px] border-[\{phosphor_ring}]",
-        testid="marker-next-\{ch.key()}-\{entry.uid}",
-        [],
-      ),
-    )
+  let locked = st.is_locked(ch, entry.uid)
+  let status = match volume {
+    Some(v) => percentage(v)
+    None if locked => "Output only"
+    None if visual_blocked => "Blocked"
+    None if !is_connected => "Offline"
+    None => "Fixed volume"
   }
-
-  // Device name (x = 206, 13pt Geist, weight 500 if live else 400).
-  let name_ink = if visual_blocked {
-    ink_tertiary
-  } else if is_live {
-    ink_primary
-  } else if is_connected {
-    ink_secondary
-  } else {
-    ink_muted
-  }
+  let status_x = if volume is Some(_) { slider_hit_x1 } else { track_x0 }
   kids.push(
     placed_box(
-      name_x,
-      cy - 8.5,
-      popover_width - name_x - 16.0,
-      17.0,
-      justify=Start,
+      status_x,
+      cy - 8.0,
+      popover_width - status_x - 44.0,
+      16.0,
+      justify=End,
       [
-        // NoWrap tail-truncates at the column edge on AppKit; the char cap
-        // is only a backstop for hosts that ignore it.
         ink_text(
-          truncate_label(entry.name, 32),
-          12.5,
-          name_ink,
+          status,
+          11.0,
+          if is_live {
+            ink.primary
+          } else {
+            ink.muted
+          },
           weight=if is_live { Medium } else { Regular },
-          wrap=NoWrap,
-          max_width=popover_width - name_x - 16.0,
-          testid="row-name-\{ch.key()}-\{entry.uid}",
+          testid="row-status-\{ch.key()}-\{entry.uid}",
         ),
       ],
     ),
+  )
+
+  let action = if locked {
+    "lock.fill"
+  } else if visual_blocked {
+    "plus.circle"
+  } else {
+    "minus.circle"
+  }
+  let tip = if locked {
+    "Bluetooth microphones stay blocked"
+  } else if visual_blocked {
+    "Restore to priority list"
+  } else {
+    "Block device"
+  }
+  kids.push(
+    placed_box(popover_width - 38.0, cy - 11.0, 24.0, 22.0, justify=Center, [
+      @UiNative.icon(
+        action,
+        size=15.0,
+        color=if locked {
+          Secondary
+        } else if visual_blocked {
+          Blue
+        } else {
+          Secondary
+        },
+        tooltip=tip,
+        testid="action-\{ch.key()}-\{entry.uid}",
+      ),
+    ]),
+  )
+  // One symbol per device. A ring identifies the next automatic choice.
+  let state = if visual_blocked {
+    "blocked"
+  } else if is_live {
+    "live"
+  } else if is_next {
+    "next"
+  } else {
+    "idle"
+  }
+  let tint : @UiNative.ColorToken = if is_held {
+    Orange
+  } else if is_live {
+    Blue
+  } else if !is_connected || visual_blocked {
+    Tertiary
+  } else {
+    Secondary
+  }
+  let ring = if is_next {
+    "rounded-[11px] border-[1px] border-[\{ink.groove}]"
+  } else {
+    ""
+  }
+  let symbol = if visual_blocked {
+    "nosign"
+  } else {
+    device_symbol(ch, entry.name, device)
+  }
+  kids.push(
+    placed_box(
+      marker_x - 11.0,
+      cy - 11.0,
+      22.0,
+      22.0,
+      justify=Center,
+      extra_class=ring,
+      testid="marker-\{state}-\{ch.key()}-\{entry.uid}",
+      [
+        @UiNative.icon(
+          symbol,
+          size=16.0,
+          color=tint,
+          tooltip=if is_next { "Next in priority" } else { entry.name },
+        ),
+      ],
+    ),
+  )
+
+  // Keep long device names out of the slider grab area.
+  let name_ink = if is_live {
+    ink.primary
+  } else if is_connected && !visual_blocked {
+    ink.secondary
+  } else {
+    ink.muted
+  }
+  kids.push(
+    placed_box(name_x, cy - 8.5, name_width, 17.0, justify=Start, [
+      ink_text(
+        entry.name,
+        12.5,
+        name_ink,
+        weight=if is_live { Semibold } else { Regular },
+        wrap=NoWrap,
+        max_width=name_width,
+        testid="row-name-\{ch.key()}-\{entry.uid}",
+      ),
+    ]),
   )
 
   let row_box = @UiNative.zstack(
@@ -422,6 +544,10 @@ fn device_row_node(
 
 ///|
 pub fn popover_view(m : PopoverModel) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
+  let ink = m.theme.palette()
+  if m.page is Quick(expanded) {
+    return quick_view(m, expanded)
+  }
   let w = m.world
   let lay = compute_layout(w, m.drag, committed=false)
 
@@ -434,9 +560,20 @@ pub fn popover_view(m : PopoverModel) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
 
   let children : Array[@Ui.ViewNode[PopoverMsg, @Ui.NoEnv]] = []
 
+  children.push(
+    placed_box(14.0, 5.0, 220.0, 30.0, [
+      @UiNative.icon("chevron.left", size=13.0, color=Blue),
+      ink_text(" Quick controls", 12.5, ink.secondary, weight=Medium),
+    ]),
+  )
+  children.push(
+    placed_box(popover_width - 180.0, 5.0, 164.0, 30.0, justify=End, [
+      ink_text("Drag to reorder", 11.5, ink.muted),
+    ]),
+  )
   // Section headers + optional amber "Back to auto" pills.
-  section_header_nodes(w, Input, lay.input, in_live, children)
-  section_header_nodes(w, Output, lay.output, out_live, children)
+  section_header_nodes(w, Input, lay.input, in_live, ink, children)
+  section_header_nodes(w, Output, lay.output, out_live, ink, children)
 
   // Optional dashed "Drop to block" slots while dragging in a section with no blocked rows.
   if lay.input.drop_slot_y is Some(dy) {
@@ -444,14 +581,14 @@ pub fn popover_view(m : PopoverModel) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
       Some(d) => d.channel == Input && d.target_zone == Block
       None => false
     }
-    children.push(drop_to_block_slot(Input, dy, active))
+    children.push(drop_to_block_slot(Input, dy, active, ink))
   }
   if lay.output.drop_slot_y is Some(dy) {
     let active = match m.drag {
       Some(d) => d.channel == Output && d.target_zone == Block
       None => false
     }
-    children.push(drop_to_block_slot(Output, dy, active))
+    children.push(drop_to_block_slot(Output, dy, active, ink))
   }
 
   // Empty-section placeholders if a channel has zero known devices.
@@ -460,7 +597,7 @@ pub fn popover_view(m : PopoverModel) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
     lay.input.drop_slot_y is None {
     children.push(
       placed_box(name_x, lay.input.start_y + 6.0, 130.0, 16.0, justify=Start, [
-        ink_text("No inputs", 12.0, ink_muted),
+        ink_text("No inputs", 12.0, ink.muted),
       ]),
     )
   }
@@ -469,11 +606,21 @@ pub fn popover_view(m : PopoverModel) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
     lay.output.drop_slot_y is None {
     children.push(
       placed_box(name_x, lay.output.start_y + 6.0, 130.0, 16.0, justify=Start, [
-        ink_text("No outputs", 12.0, ink_muted),
+        ink_text("No outputs", 12.0, ink.muted),
       ]),
     )
   }
 
+  for y in [lay.output.head_y - section_gap * 0.5, lay.foot_y - 9.0] {
+    children.push(
+      @UiNative.vstack(
+        width=popover_width - 32.0,
+        height=1.0,
+        class="\{abs_pos(16.0, y)} bg-[\{ink.rule}]",
+        [],
+      ),
+    )
+  }
   // Footer status line.
   children.push(
     placed_box(
@@ -485,11 +632,13 @@ pub fn popover_view(m : PopoverModel) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
       key="footer-status",
       [
         @UiNative.label(
-          truncate_label(footer_text(m), 52),
+          footer_text(m),
+          wrap=NoWrap,
+          max_width=popover_width - 32.0,
           font_size=11.5,
           weight=Regular,
           grow=true,
-          class="text-[\{ink_tertiary}]",
+          class="text-[\{ink.muted}]",
           testid="footer-status",
         ),
       ],
@@ -549,7 +698,7 @@ pub fn popover_view(m : PopoverModel) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv] {
   @UiNative.zstack(
     width=popover_width,
     height=lay.height,
-    class="bg-[\{card_bg}]",
+    class="bg-[\{ink.surface}]",
     testid="popover-root",
     children,
   )

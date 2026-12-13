@@ -1,57 +1,48 @@
 ///|
-/// Shared pixel-exact popover geometry (`events.html`'s `V2`, `GEO.c3`, `lay2`,
-/// and `t2`) used by both `ui/view.mbt` and `macos/host/popover.mbt` for panel
-/// sizing, hover hit-testing, and drag-and-drop targeting.
-
-///|
+/// Geometry shared by AppKit pointer handling and the portable view.
 pub let popover_width : Double = 400.0
 
 ///|
-/// Left edge of the per-row volume track (slider groove).
-pub let track_x0 : Double = 16.0
+pub let marker_x : Double = 25.0
 
 ///|
-/// Right edge of the volume track; a full slider fill ends here, clear of the
-/// status marker.
-pub let track_x1 : Double = 176.0
+pub let name_x : Double = 44.0
+
+///|
+pub let track_x0 : Double = 240.0
+
+///|
+pub let track_x1 : Double = popover_width - 90.0
 
 ///|
 pub let track_width : Double = track_x1 - track_x0
 
 ///|
-/// Diameter of the slider's drag handle, centered on the fill end. At full
-/// volume its right edge (track_x1 + 6) stays clear of the status marker.
-pub let slider_knob_d : Double = 12.0
+pub let slider_knob_d : Double = 11.0
 
 ///|
-/// Center x of the status marker (live dot / next ring / ⊘).
-pub let marker_x : Double = 192.0
-
-///|
-/// Pointer slop around the track that still grabs the slider; stops short of
-/// the status marker so marker clicks keep their hold/reorder behaviour.
 pub let slider_hit_x0 : Double = track_x0 - 8.0
 
 ///|
-pub let slider_hit_x1 : Double = track_x1 + slider_knob_d * 0.5 + 1.0
+pub let slider_hit_x1 : Double = track_x1 + 8.0
 
 ///|
-pub let name_x : Double = 206.0
+let name_width : Double = slider_hit_x0 - name_x - 4.0
 
 ///|
-pub let top_pad : Double = 8.0
+pub let top_pad : Double = 38.0
 
 ///|
 pub let section_header_h : Double = 30.0
 
 ///|
-pub let ranked_row_h : Double = 28.0
+pub let ranked_row_h : Double = 30.0
 
 ///|
 pub let blocked_row_h : Double = 26.0
 
 ///|
-pub let section_gap : Double = 24.0
+pub let section_gap : Double = 12.0
 
 ///|
 #derive(Eq, Debug)
@@ -261,8 +252,8 @@ pub fn compute_layout(
 ) -> CardLayout {
   let (input, y1) = build_section_layout(world, Input, drag, committed, top_pad)
   let (output, y2) = build_section_layout(world, Output, drag, committed, y1)
-  // Footer sits where the section gap ends; 10pt bottom padding below it.
-  let foot_y = y2 - 4.0
+  // Leave room for the footer rule and 10pt bottom padding.
+  let foot_y = y2 + 6.0
   let height = (foot_y + 26.0).max(140.0).min(680.0)
   { input, output, foot_y, height, }
 }

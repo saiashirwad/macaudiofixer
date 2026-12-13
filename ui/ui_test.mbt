@@ -107,6 +107,7 @@ test "popover_app renders both Input and Output stacked, hover footText, click a
     @ui.popover_app(emit=fn(o) { outs.push(o) }),
     (),
   )
+  root.send(@ui.Navigate(Priorities))
   root.send(@ui.PopoverMsg::SyncWorld(w, now_ms=now, tz_offset_min=0))
   root.flush()
 
@@ -126,7 +127,20 @@ test "popover_app renders both Input and Output stacked, hover footText, click a
     .frame_of(host.node_by_testid("slider-fill-input-shure").unwrap())
     .unwrap()
   assert_true((fill.w - 0.7 * @ui.track_width).abs() < 0.5)
-  assert_true(fill.x + fill.w < @ui.marker_x - 5.0)
+  assert_eq(fill.x, @ui.track_x0)
+  assert_true(@ui.marker_x < @ui.name_x)
+  assert_eq(
+    host.text_of(host.node_by_testid("row-status-input-shure").unwrap()),
+    "70%",
+  )
+  assert_eq(
+    host.text_of(host.node_by_testid("row-status-output-studio").unwrap()),
+    "Fixed volume",
+  )
+  assert_eq(
+    host.text_of(host.node_by_testid("row-status-input-podsmic").unwrap()),
+    "Output only",
+  )
 
   // Default footer text reports latest takeover.
   assert_eq(
@@ -156,12 +170,12 @@ test "popover_app renders both Input and Output stacked, hover footText, click a
     "Click to use Studio Display now · drag to reorder",
   )
 
-  // Hovering a blocked row explains click to unblock.
+  // Bluetooth inputs explain why they cannot be unblocked.
   root.send(@ui.PopoverMsg::SetHover(Some((Input, "podsmic"))))
   root.flush()
   assert_eq(
     host.text_of(host.node_by_testid("footer-status").unwrap()),
-    "Click to unblock AirPods Pro",
+    "Bluetooth mics stay blocked to preserve playback quality",
   )
 
   // Clicking a connected non-live row emits HoldDevice.
@@ -188,6 +202,10 @@ test "popover_app renders both Input and Output stacked, hover footText, click a
   root.flush()
   assert_true(host.node_by_testid("drop-to-block-output") is Some(_))
 
+  assert_eq(
+    host.text_of(host.node_by_testid("footer-status").unwrap()),
+    "Release to block Studio Display",
+  )
   root.send(@ui.PopoverMsg::DragEnd)
   root.flush()
   assert_eq(
@@ -211,9 +229,14 @@ test "held output shows Back to auto pill and clicking it emits ClearHold" {
     @ui.popover_app(emit=fn(o) { outs.push(o) }),
     (),
   )
+  root.send(@ui.Navigate(Priorities))
   root.send(@ui.PopoverMsg::SyncWorld(w1, now_ms=now, tz_offset_min=0))
   root.flush()
 
+  assert_eq(
+    host.text_of(host.node_by_testid("footer-status").unwrap()),
+    "Output held until disconnected",
+  )
   let pill = host.node_by_testid("back-to-auto-output").unwrap()
   host.click(pill)
   root.flush()
@@ -238,10 +261,7 @@ test "footer surfaces forget and undo shortcuts" {
     ..@ui.PopoverModel::new(w1, now_ms=now),
     hovered: Some((@core.Channel::Input, "mbmic")),
   }
-  assert_eq(
-    @ui.footer_text(hovering),
-    "MacBook Pro Mic is offline · ⌫ to forget · drag to reorder",
-  )
+  assert_eq(@ui.footer_text(hovering), "Press ⌫ to forget · Drag to reorder")
   let (w2, _) = @core.step(
     w1,
     ForgetDevice(channel=Input, uid="mbmic", now_ms=now + 1000L),
@@ -270,6 +290,7 @@ test "slider hover, drag, and footer volume copy" {
     @ui.popover_app(emit=fn(o) { outs.push(o) }),
     (),
   )
+  root.send(@ui.Navigate(Priorities))
   root.send(@ui.PopoverMsg::SyncWorld(w, now_ms=now, tz_offset_min=0))
   root.flush()
   let footer = fn() {
@@ -342,5 +363,25 @@ test "format_clock_time adds weekday when not today" {
   assert_eq(
     @ui.format_clock_time(at_utc(1, 23, 30), at_utc(1, 10, 0), tz_offset_min=60),
     "Mon 0:30",
+  )
+}
+
+///|
+test "quick controls show only safe alternatives and clamp volume" {
+  let (w, _) = sample_world()
+  let rows = @ui.quick_rows(w, Some(Input))
+  let choices = rows.filter_map(fn(row) {
+    match row.item {
+      Choice(_, d) => Some(d.uid)
+      _ => None
+    }
+  })
+  assert_eq(choices, ["mbmic"])
+  assert_eq(@ui.quick_volume(@ui.quick_left - 5.0), 0.0)
+  assert_eq(@ui.quick_volume(@ui.quick_right + 5.0), 1.0)
+  assert_eq(@ui.quick_volume((@ui.quick_right + @ui.quick_left) * 0.5), 0.5)
+  assert_eq(
+    @ui.page_height(w, Quick(Some(Input))),
+    @ui.page_height(w, Quick(None)) + 26.0,
   )
 }

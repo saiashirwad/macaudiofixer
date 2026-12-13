@@ -175,6 +175,8 @@ pub fn audio_devices(ch : @core.Channel) -> Array[@core.ConnectedDevice] {
     }
     let transport = match @CoreAudio.audio_device_transport_type(id) {
       Some(raw) => transport_from_fourcc(raw)
+      // A partially enumerated input cannot yet be classified safely.
+      None if is_input => continue
       None => @core.Transport::from_code(0)
     }
     let volume = audio_device_volume(ch, id)
@@ -307,7 +309,14 @@ pub fn audio_default_device(ch : @core.Channel) -> UInt32 {
 ///|
 pub fn audio_set_default_device(ch : @core.Channel, id : UInt32) -> Bool {
   match ch {
-    Input => @CoreAudio.audio_set_default_input_device(id)
+    Input => {
+      // Device IDs can be reused between discovery and a write.
+      guard @CoreAudio.audio_device_transport_type(id) is Some(raw) &&
+        transport_from_fourcc(raw) != Bluetooth else {
+        return false
+      }
+      @CoreAudio.audio_set_default_input_device(id)
+    }
     Output => @CoreAudio.audio_set_default_output_device(id)
   }
 }

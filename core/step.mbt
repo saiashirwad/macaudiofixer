@@ -132,6 +132,7 @@ fn same_connected_uids(
 /// On very first launch (no ranked or blocked entries yet), place macOS's
 /// current default device at #1 so first launch preserves what is active now.
 fn sync_entries(
+  ch : Channel,
   st : ChannelState,
   connected : Array[ConnectedDevice],
   default_id : UInt32,
@@ -196,6 +197,20 @@ fn sync_entries(
     }
   }
 
+  // Apply the transport policy after merging saved ranks, discovery and undo.
+  // A headset may expose a different input UID on each pairing.
+  if ch == Input {
+    for d in connected {
+      if d.transport == Bluetooth &&
+        find_uid_index(next_ranked, d.uid) is Some(i) {
+        let entry = next_ranked.remove(i)
+        if !contains_uid(next_blocked, d.uid) {
+          next_blocked.push(entry)
+        }
+        changed = true
+      }
+    }
+  }
   (next_ranked, next_blocked, changed)
 }
 
@@ -352,7 +367,7 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
         st.last_hardware_change_ms
       }
       let (next_ranked, next_blocked, list_changed) = sync_entries(
-        st, devices, default_id,
+        channel, st, devices, default_id,
       )
       let mut next_hold = st.hold_uid
       let mut notice = world.status_notice
@@ -388,7 +403,8 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
 
       // Auto-clear Temporary Hold if the held device disconnected.
       let mut hold_event_emitted = false
-      if next_hold is Some(h) && next_st.connected_by_uid(h) is None {
+      if next_hold is Some(h) &&
+        (next_st.connected_by_uid(h) is None || !contains_uid(next_ranked, h)) {
         next_hold = None
         next_st = { ..next_st, hold_uid: None, }
         notice = "Held \{channel.short_label().to_lower()} disconnected"
@@ -450,29 +466,9 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
             None => false
           }
 
-          if current_is_blocked {
-            let hijacker = match current_dev_opt {
-              Some(cur) => cur.name
-              None => "blocked device"
-            }
-            let target = match next_st.hold_uid {
-              Some(h) => next_st.connected_by_uid(h).unwrap_or(best)
-              None => best
-            }
-            if default_id != target.id {
-              effects.push(SetSystemDefault(channel~, device_id=target.id))
-              next_st = { ..next_st, current_default_id: target.id, }
-              notice = "Blocked hijack: \{hijacker}"
-              if current_dev_opt is Some(cur) {
-                pending.push((channel, TakeoverBlocked, cur.uid, cur.name))
-              }
-            }
-            return finish_hw(next_st, notice)
-          }
-
-          if within_settle {
-            // Hardware change or Bluetooth settle window: strictly enforce priority
-            // (or active Hold if still connected).
+          // Only explicit in-app holds override input priorities. A late default
+          // notification is indistinguishable from a headset takeover.
+          if channel == Input || current_is_blocked || within_settle {
             let target = match next_st.hold_uid {
               Some(h) => next_st.connected_by_uid(h).unwrap_or(best)
               None => best
@@ -488,7 +484,7 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
             return finish_hw(next_st, notice)
           }
 
-          // Outside hardware settle window: if macOS default changed quietly
+          // Outside the settle window, a quiet output change
           // (e.g. user picked another device in Control Center / Zoom), adopt it
           // as a Temporary Hold instead of fighting the user.
           if default_id != prev_default_id && current_dev_opt is Some(cur) {
@@ -576,7 +572,8 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
     }
     UnblockDevice(channel~, uid~, now_ms~) => {
       let st = world.channel(channel)
-      guard find_uid_index(st.blocked, uid) is Some(idx) else {
+      guard !st.is_locked(channel, uid) &&
+        find_uid_index(st.blocked, uid) is Some(idx) else {
         return (world, [])
       }
       let prev_live = st.active_device().map(fn(d) { d.uid })
@@ -608,7 +605,8 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
     }
     UnblockToIndex(channel~, uid~, index~, now_ms~) => {
       let st = world.channel(channel)
-      guard find_uid_index(st.blocked, uid) is Some(idx) else {
+      guard !st.is_locked(channel, uid) &&
+        find_uid_index(st.blocked, uid) is Some(idx) else {
         return (world, [])
       }
       let prev_live = st.active_device().map(fn(d) { d.uid })
@@ -675,7 +673,9 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
     HoldDevice(channel~, uid~, now_ms~) => {
       let st = world.channel(channel)
       guard st.connected_by_uid(uid) is Some(dev) else { return (world, []) }
-      guard !st.is_uid_blocked(uid) else { return (world, []) }
+      guard !st.is_uid_blocked(uid) && !st.is_locked(channel, uid) else {
+        return (world, [])
+      }
       let prev_live = st.active_device().map(fn(d) { d.uid })
       let best = st.best_connected()
       let is_best = match best {
@@ -773,6 +773,7 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
         hold_uid: u.prev_hold,
       }
       let (synced_ranked, synced_blocked, _) = sync_entries(
+        u.channel,
         restored_st,
         st.connected,
         st.current_default_id,
@@ -781,6 +782,11 @@ pub fn step(world : World, event : Event) -> (World, Array[Effect]) {
         ..restored_st,
         ranked: synced_ranked,
         blocked: synced_blocked,
+        hold_uid: match u.prev_hold {
+          Some(h) if contains_uid(synced_ranked, h) &&
+            st.connected_by_uid(h) is Some(_) => Some(h)
+          _ => None
+        },
       }
       let effects : Array[Effect] = [PersistConfig]
       let w = enforce_channel_now(

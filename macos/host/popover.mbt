@@ -34,38 +34,11 @@ fn point_in_rect(
 let faceplate_radius : Double = 14.0
 
 ///|
-/// Dark card backdrop matching `#1c1e21` with `1px solid #ffffff1c` frame.
-fn make_popover_backdrop(width : Double, height : Double) -> @AppKit.NSView {
-  let cv = @AppKit.NSView::with_frame(
-    @CoreFoundation.CGRect::new(0.0, 0.0, width, height),
-  )
-  cv.set_corner_radius(faceplate_radius, masks_to_bounds=false)
-  cv.set_background_rgba(28.0 / 255.0, 30.0 / 255.0, 33.0 / 255.0, 1.0)
-  if cv.layer() is Some(layer) {
-    layer.set_corner_curve(
-      @QuartzCore.k_ca_corner_curve_continuous().unwrap_or("continuous"),
-    )
-    layer.set_border_width(1.0)
-    layer.set_border_color(
-      Some(
-        @AppKit.NSColor::color_with_srgb_red(
-          1.0,
-          green=1.0,
-          blue=1.0,
-          alpha=0.11,
-        ).cg_color(),
-      ),
-    )
-  }
-  cv
-}
-
-///|
 fn create_popover_panel(
   width : Double,
   height : Double,
   on_cancel~ : () -> Unit,
-) -> (@AppKit.NSWindow, @AppKit.NSView, @AppKit.NSView) {
+) -> (@AppKit.NSWindow, @AppKit.NSView) {
   let decl = match popover_panel_decl.val {
     Some(d) => d
     None => {
@@ -123,15 +96,8 @@ fn create_popover_panel(
   win.set_animation_behavior(@AppKit.NSWindowAnimationBehavior::none())
   win.set_movable_by_window_background(false)
   win.set_accepts_mouse_moved_events(true)
-  win
-  .as_nsappearancecustomization()
-  .set_appearance(
-    @AppKit.NSAppearance::appearance_named("NSAppearanceNameDarkAqua"),
-  )
-
   let content = @AppKit.NSView::with_frame(rect)
   content.set_wants_layer(true)
-  let backdrop = make_popover_backdrop(width, height)
   let clip = @AppKit.NSView::with_frame(rect)
   clip.set_corner_radius(faceplate_radius)
   if clip.layer() is Some(layer) {
@@ -139,10 +105,9 @@ fn create_popover_panel(
       @QuartzCore.k_ca_corner_curve_continuous().unwrap_or("continuous"),
     )
   }
-  content.add_subview(backdrop)
   content.add_subview(clip)
   win.set_view(view=content)
-  (win, backdrop, clip)
+  (win, clip)
 }
 
 ///|
@@ -192,7 +157,6 @@ fn anchored_frame(width : Double, height : Double) -> @CoreFoundation.CGRect {
 ///|
 fn resize_panel_views(
   win : @AppKit.NSWindow,
-  backdrop : @AppKit.NSView,
   clip : @AppKit.NSView,
   root_view : @AppKit.NSView?,
   layout_size : Ref[(Double, Double)],
@@ -220,7 +184,6 @@ fn resize_panel_views(
       display=true,
     )
   }
-  backdrop.set_frame(local_rect)
   clip.set_frame(local_rect)
   if root_view is Some(rv) {
     rv.set_frame(local_rect)
@@ -236,7 +199,6 @@ pub struct Popover {
     @ui.PopoverModel,
     @ui.PopoverMsg,
   ]
-  priv backdrop : @AppKit.NSView
   priv clip : @AppKit.NSView
   priv root_view : @AppKit.NSView?
   priv layout_size : Ref[(Double, Double)]
@@ -254,10 +216,10 @@ pub fn Popover::new(
   emit~ : (@ui.Out) -> Unit,
   offscreen~ : Bool = false,
 ) -> Popover {
-  @UiAppKit.set_app_appearance(app, Some(true))
+  @UiAppKit.set_app_appearance(app, None)
   let init_w = @ui.popover_width
   let init_h = @ui.popover_height(@core.World::default())
-  let (win, backdrop, clip) = create_popover_panel(init_w, init_h, on_cancel=fn() {
+  let (win, clip) = create_popover_panel(init_w, init_h, on_cancel=fn() {
     emit(@ui.CoreEvent(SetPopoverOpen(false)))
   })
   let surface = @UiAppKit.AppKitSurface::new(win)
@@ -314,7 +276,26 @@ pub fn Popover::new(
     @ui.popover_app(emit~, animate=!offscreen),
     (),
   )
-  root.set_dark_mode(true)
+  let navigate = fn(page : @ui.Page) {
+    last_hover.val = None
+    last_hover_track.val = false
+    volume_drag.val = None
+    drag_state.val = None
+    resize_panel_views(
+      win,
+      clip,
+      root_view,
+      layout_size,
+      visible,
+      offscreen,
+      @ui.popover_width,
+      @ui.page_height(last_world.val, page),
+      reposition=false,
+    )
+    root.send(@ui.Navigate(page))
+    root.flush()
+    win.invalidate_shadow()
+  }
 
   // Local keyboard monitor: Esc closes, ⌘Z undoes, Backspace forgets hovered offline device.
   let key_monitor = if offscreen {
@@ -335,14 +316,17 @@ pub fn Popover::new(
         let cmd = @AppKit.NSEventModifierFlags::command()
 
         if code == 53 {
-          emit(@ui.CoreEvent(SetPopoverOpen(false)))
+          match root.model().page {
+            Quick(None) => emit(@ui.CoreEvent(SetPopoverOpen(false)))
+            _ => navigate(Quick(None))
+          }
           return None
         }
         if code == 6 && flags == cmd {
           emit(@ui.CoreEvent(Undo(now_ms=0L)))
           return None
         }
-        if code == 51 && flags.is_empty() {
+        if code == 51 && flags.is_empty() && root.model().page == Priorities {
           if last_hover.val is Some((ch, uid)) {
             let st = last_world.val.channel(ch)
             if st.connected_by_uid(uid) is None {
@@ -385,6 +369,58 @@ pub fn Popover::new(
       let y_from_top = cur_h - loc.y
       let w = last_world.val
 
+      if root.model().page is Quick(expanded) {
+        if ev_type == @AppKit.NSEventType::left_mouse_down() && in_bounds {
+          volume_drag.val = None
+          for row in @ui.quick_rows(w, expanded) {
+            if y_from_top < row.top || y_from_top >= row.top + row.height {
+              continue
+            }
+            match row.item {
+              Heading(ch, _) =>
+                navigate(
+                  Quick(if expanded == Some(ch) { None } else { Some(ch) }),
+                )
+              Choice(ch, d) => {
+                navigate(Quick(None))
+                emit(
+                  @ui.CoreEvent(HoldDevice(channel=ch, uid=d.uid, now_ms=0L)),
+                )
+              }
+              Automatic(ch) => {
+                navigate(Quick(None))
+                emit(@ui.CoreEvent(ClearHold(channel=ch, now_ms=0L)))
+              }
+              Level(ch, d) =>
+                if loc.x >= @ui.quick_left - 10.0 &&
+                  loc.x <= @ui.quick_right + 10.0 &&
+                  @ui.slider_volume(w, ch, d.uid) is Some(_) {
+                  volume_drag.val = Some((ch, d.uid))
+                  root.send(@ui.VolumeDrag(ch, d.uid, @ui.quick_volume(loc.x)))
+                  root.flush()
+                }
+              NoAlternatives => ()
+              Edit => navigate(Priorities)
+            }
+            return None
+          }
+        }
+        if volume_drag.val is Some((ch, uid)) {
+          if ev_type == @AppKit.NSEventType::left_mouse_dragged() {
+            root.send(@ui.VolumeDrag(ch, uid, @ui.quick_volume(loc.x)))
+            root.flush()
+            return None
+          }
+          if ev_type == @AppKit.NSEventType::left_mouse_up() {
+            volume_drag.val = None
+            root.send(@ui.VolumeDragEnd)
+            root.flush()
+            return None
+          }
+        }
+        return Some(ev)
+      }
+
       let update_hover = fn() {
         let hov : (@core.Channel, String)? = if in_bounds {
           @ui.row_hit_at_y(w, y_from_top).map(fn(hit) { (hit.channel, hit.uid) })
@@ -414,10 +450,30 @@ pub fn Popover::new(
       if ev_type == @AppKit.NSEventType::left_mouse_down() {
         drag_state.val = None
         volume_drag.val = None
+        if in_bounds && loc.x < 155.0 && y_from_top < @ui.top_pad {
+          navigate(Quick(None))
+          return None
+        }
         let hit_opt = if in_bounds {
           @ui.row_hit_at_y(w, y_from_top)
         } else {
           None
+        }
+        if hit_opt is Some(hit) {
+          if w.channel(hit.channel).is_locked(hit.channel, hit.uid) {
+            return None
+          }
+          if loc.x >= @ui.popover_width - 40.0 {
+            let event : @core.Event = match hit.zone {
+              Rank => BlockDevice(channel=hit.channel, uid=hit.uid, now_ms=0L)
+              Block =>
+                UnblockDevice(channel=hit.channel, uid=hit.uid, now_ms=0L)
+            }
+            root.send(@ui.SetHover(None))
+            last_hover.val = None
+            emit(@ui.CoreEvent(event))
+            return None
+          }
         }
         // Pressing on a slider's track sets the volume right away and keeps
         // following horizontal drags; name/marker presses stay hold/reorder.
@@ -476,7 +532,6 @@ pub fn Popover::new(
             if (next_h - cur_h).abs() > 0.5 {
               resize_panel_views(
                 win,
-                backdrop,
                 clip,
                 root_view,
                 layout_size,
@@ -512,7 +567,6 @@ pub fn Popover::new(
             if (next_h - cur_h).abs() > 0.5 {
               resize_panel_views(
                 win,
-                backdrop,
                 clip,
                 root_view,
                 layout_size,
@@ -567,7 +621,6 @@ pub fn Popover::new(
     win,
     surface,
     root,
-    backdrop,
     clip,
     root_view,
     layout_size,
@@ -587,13 +640,15 @@ pub fn Popover::render_at(
   now_ms~ : Int64,
   tz_offset_min~ : Int32,
   drag~ : @ui.DragPreview? = None,
+  theme? : @ui.Theme,
+  page? : @ui.Page,
 ) -> Unit {
   self.last_world.val = world
   let should_show = self.offscreen || world.popover_open
   if !should_show {
     if self.visible.val {
       self.visible.val = false
-      self.root.send(@ui.SetHover(None))
+      self.root.send(@ui.Navigate(Quick(None)))
       self.root.send(@ui.VolumeDragEnd)
       self.root.send(@ui.DragCancel)
       self.root.flush()
@@ -604,10 +659,22 @@ pub fn Popover::render_at(
 
   let was_visible = self.visible.val
   let w = @ui.popover_width
-  let h = @ui.popover_height(world, drag~)
+  let screen = page.unwrap_or(
+    if self.offscreen {
+      @ui.Priorities
+    } else {
+      self.root.model().page
+    },
+  )
+  let h = match screen {
+    Priorities => @ui.popover_height(world, drag~)
+    Quick(_) => @ui.page_height(world, screen)
+  }
+  if screen != self.root.model().page {
+    self.root.send(@ui.Navigate(screen))
+  }
   resize_panel_views(
     self.win,
-    self.backdrop,
     self.clip,
     self.root_view,
     self.layout_size,
@@ -617,6 +684,29 @@ pub fn Popover::render_at(
     h,
     reposition=!was_visible,
   )
+  let appearance = match theme {
+    Some(t) => t
+    None =>
+      match
+        @Foundation.NSUserDefaults::standard_user_defaults().string_for_key(
+          "AppleInterfaceStyle",
+        ) {
+        Some(style) if style.contains("Dark") => @ui.Dark
+        _ => @ui.Light
+      }
+  }
+  if self.offscreen {
+    let name = if appearance == Dark {
+      "NSAppearanceNameDarkAqua"
+    } else {
+      "NSAppearanceNameAqua"
+    }
+    self.win
+    .as_nsappearancecustomization()
+    .set_appearance(@AppKit.NSAppearance::appearance_named(name))
+  }
+  self.root.set_dark_mode(appearance == Dark)
+  self.root.send(@ui.SetTheme(appearance))
   self.root.send(@ui.SyncWorld(world, now_ms~, tz_offset_min~))
   match drag {
     Some(d) => self.root.send(@ui.DragMove(d))

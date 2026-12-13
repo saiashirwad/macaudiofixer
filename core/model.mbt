@@ -208,6 +208,17 @@ pub fn ChannelState::is_all_connected_blocked(self : ChannelState) -> Bool {
 }
 
 ///|
+pub fn ChannelState::is_locked(
+  self : ChannelState,
+  ch : Channel,
+  uid : String,
+) -> Bool {
+  ch == Input &&
+  self.connected_by_uid(uid) is Some(d) &&
+  d.transport == Bluetooth
+}
+
+///|
 pub fn ChannelState::is_uid_blocked(self : ChannelState, uid : String) -> Bool {
   for b in self.blocked {
     if b.uid == uid {

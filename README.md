@@ -4,14 +4,15 @@ A native macOS menu-bar audio priority manager written in **MoonBit** (using `Ui
 
 Bluetooth headphones hijack your mic when they connect, dropping audio output into low-bitrate phone mode. MacAudioFixer keeps your highest-ranked connected input and output selected automatically—and lets you manage priorities directly from a fast anchored menu-bar popover.
 
-## Features
+## Quick controls
 
-- **Anchored Priority Popover:** Click the menu bar icon to inspect both live devices (`Input` and `Output`) and edit priorities in place without the menu closing after every click.
-- **Direct Reordering:** Drag and drop rows to any slot, nudge up/down by one (`↑` / `↓` or `⌥↑` / `⌥↓`), or promote any device straight to `#1` (`⤒` or `⌘↑`).
-- **Quarantined Blocked Tray:** Block unwanted devices (like AirPods Mic or monitor audio) out of the priority ladder into a collapsed `Blocked (N)` tray—never auto-selected, cleanly reversible.
-- **Temporary Hold (Session Override):** Click any connected non-`#1` device (or switch quietly in macOS Control Center) to hold it until it disconnects or you click `Auto` / `Make #1`, without mutating your saved priority order.
-- **Hijack Settle Guard:** Hardware connect/disconnect events and Bluetooth HFP switch attempts within the settle window snap back immediately; blocked devices are always rejected.
-- **Day-2 Hygiene:** Hover/click `×` on offline ghost devices to forget them, with inline `Undo` (`⌘Z`), plus in-app `Launch at Login`, Option-click pause, and right-click quick menu.
+Click the menu bar icon to see the active microphone and output. Drag their sliders to adjust volume. Expand a device name to pick another connected device temporarily. **Back to auto** clears the hold. Disconnecting the held device also clears it.
+
+Open **Device priorities** to drag devices into order. The first connected device in each list wins. Use **−** to block a device, **+** to restore it, and **⌘Z** to undo a recent edit. Hover over an offline device and press Delete to forget it.
+
+Bluetooth and Bluetooth LE microphones move to the blocked list automatically. A lock marks connected headset inputs as **Output only**. The headphones remain available for playback. While automatic routing is running, only a temporary selection made in Quick Controls or the priority list overrides microphone order. Output changes from Control Center can still create a temporary hold.
+
+MacAudioFixer reacts to changes in the macOS default route. It cannot prevent a momentary switch by macOS, override an app's explicit microphone choice or supply a replacement when every eligible microphone is offline or blocked. Option-click pauses automatic routing. Right-click for launch at login and other controls.
 
 ## Build & Run
 
@@ -19,7 +20,7 @@ Requires [MoonBit](https://www.moonbitlang.com/) and macOS 14+ (Apple Silicon).
 
 ```sh
 moon run - fetch-vendor < dev.mbtx   # fresh clone
-moon run dev.mbtx check              # fmt, static checks (native+js), unit tests, C ASan/UBSan
+moon run dev.mbtx check              # fmt, static checks (native+js), unit tests
 moon run dev.mbtx install            # build, sign, install to /Applications, and launch
 moon run dev.mbtx smoke              # CoreAudio bridge check, integration smoke, UI smoke
 moon run dev.mbtx shots              # render offscreen Retina screenshots into .build/shots/

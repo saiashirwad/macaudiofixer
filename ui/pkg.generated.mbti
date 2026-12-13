@@ -28,6 +28,8 @@ pub let name_x : Double
 
 pub fn next_fallback_uid(@core.ChannelState, Array[@core.RankedEntry], String?) -> String?
 
+pub fn page_height(@core.World, Page) -> Double
+
 pub fn popover_app(emit~ : (Out) -> Unit, animate? : Bool) -> @Ui.UiComp[Unit, PopoverModel, PopoverMsg, @Ui.NoEnv]
 
 pub fn popover_height(@core.World, drag? : DragPreview?) -> Double
@@ -37,6 +39,14 @@ pub fn popover_view(PopoverModel) -> @Ui.ViewNode[PopoverMsg, @Ui.NoEnv]
 pub let popover_width : Double
 
 pub fn preview_lists(@core.World, @core.Channel, DragPreview?) -> (Array[@core.RankedEntry], Array[@core.RankedEntry])
+
+pub let quick_left : Double
+
+pub let quick_right : Double
+
+pub fn quick_rows(@core.World, @core.Channel?) -> Array[QuickRow]
+
+pub fn quick_volume(Double) -> Double
 
 pub let ranked_row_h : Double
 
@@ -96,7 +106,15 @@ pub(all) enum Out {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) enum Page {
+  Quick(@core.Channel?)
+  Priorities
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct PopoverModel {
+  page : Page
+  theme : Theme
   world : @core.World
   now_ms : Int64
   tz_offset_min : Int32
@@ -109,6 +127,8 @@ pub fn PopoverModel::new(@core.World, now_ms? : Int64, tz_offset_min? : Int32) -
 
 #derive(Eq, @debug.Debug)
 pub(all) enum PopoverMsg {
+  Navigate(Page)
+  SetTheme(Theme)
   SyncWorld(@core.World, now_ms~ : Int64, tz_offset_min~ : Int32)
   ClickRow(@core.Channel, String)
   ClearHold(@core.Channel)
@@ -121,6 +141,23 @@ pub(all) enum PopoverMsg {
   DragMove(DragPreview)
   DragEnd
   DragCancel
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum QuickItem {
+  Heading(@core.Channel, @core.ConnectedDevice?)
+  Choice(@core.Channel, @core.ConnectedDevice)
+  Automatic(@core.Channel)
+  NoAlternatives
+  Level(@core.Channel, @core.ConnectedDevice)
+  Edit
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct QuickRow {
+  item : QuickItem
+  top : Double
+  height : Double
 }
 
 #derive(Eq, @debug.Debug)
@@ -147,6 +184,12 @@ pub(all) struct SectionLayout {
   blocked_ys : Array[Double]
   drop_slot_y : Double?
   end_y : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Theme {
+  Light
+  Dark
 }
 
 // Type aliases
